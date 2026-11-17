@@ -24,9 +24,8 @@ from scrapers.jobspy_source import scrape_jobspy
 
 
 def _run_source(name: str, fetch_fn, logger: RunLogger) -> list[JobRecord]:
-    if not config.SOURCES_TO_RUN.get(name):
-        logger.log(f"{name}: skipped (disabled in config.py)")
-        return []
+    """Runs fetch_fn and logs the outcome. Caller is responsible for checking
+    config.SOURCES_TO_RUN first — this just executes and reports."""
     try:
         logger.log(f"{name}: searching...")
         jobs = fetch_fn()

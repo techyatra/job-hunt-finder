@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import requests
 
 import config
-from job_utils import JobRecord, contains_any, now_ist, retry, safe_str
+from job_utils import JobRecord, contains_any, now_ist, retry, role_matches, safe_str
 from profile import Profile
 
 REMOTIVE_API_URL = "https://remotive.com/api/remote-jobs?category=software-dev"
@@ -15,7 +15,7 @@ REMOTIVE_API_URL = "https://remotive.com/api/remote-jobs?category=software-dev"
 
 def _matches_role(job: dict, profile: Profile) -> bool:
     blob = f"{job.get('title', '')} {' '.join(job.get('tags') or [])} {job.get('description', '')[:800]}"
-    return contains_any(blob, profile.roles) or contains_any(blob, profile.skills)
+    return role_matches(blob, profile) or contains_any(blob, profile.skills)
 
 
 def _parse_remotive_item(item: dict) -> JobRecord | None:

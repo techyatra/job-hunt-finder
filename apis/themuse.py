@@ -7,7 +7,7 @@ from urllib.parse import urlencode
 
 import requests
 
-from job_utils import JobRecord, contains_any, retry, safe_str
+from job_utils import JobRecord, contains_any, retry, role_matches, safe_str
 from profile import Profile
 
 THEMUSE_BASE_URL = "https://www.themuse.com/api/public/jobs"
@@ -16,7 +16,7 @@ MAX_PAGES = 3
 
 def _matches_role(item: dict, profile: Profile) -> bool:
     blob = f"{item.get('name', '')} {item.get('contents', '')}"
-    return contains_any(blob, profile.roles) or contains_any(blob, profile.skills)
+    return role_matches(blob, profile) or contains_any(blob, profile.skills)
 
 
 def _parse_muse_item(item: dict) -> JobRecord | None:

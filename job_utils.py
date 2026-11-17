@@ -122,8 +122,42 @@ def extract_skills_matched(text: str, profile: Profile) -> list[str]:
     return list(dict.fromkeys(matched))
 
 
+# Title words too generic to tell us anything about domain/specialty — stripped out
+# before matching a role phrase, so "Senior Angular Developer" reduces to {"angular"}
+# instead of requiring that exact 3-word phrase to appear verbatim in a listing.
+_GENERIC_ROLE_WORDS = {
+    "senior", "junior", "sr", "jr", "lead", "staff", "principal", "associate",
+    "developer", "engineer", "programmer", "specialist", "architect", "manager",
+    "technical", "software", "application", "applications", "full", "stack",
+    "of", "and", "the", "for", "a", "an",
+}
+_WORD_PATTERN = re.compile(r"[a-zA-Z][a-zA-Z0-9+.#]*")
+
+
+def _words(text: str) -> set[str]:
+    return {w.lower() for w in _WORD_PATTERN.findall(text)}
+
+
+def _role_core_words(role: str) -> set[str]:
+    """The words in a role phrase that actually distinguish it (drops generic title words)."""
+    words = _words(role)
+    core = {w for w in words if w not in _GENERIC_ROLE_WORDS and len(w) > 1}
+    return core or words  # an all-generic role (rare) falls back to requiring every word
+
+
 def role_matches(text: str, profile: Profile) -> bool:
-    return contains_any(text, profile.roles)
+    """
+    True if the job's core domain words overlap with at least one of the
+    candidate's role phrases — e.g. role "Senior Angular Developer" matches a
+    listing titled "Frontend Developer (Angular)" because both reduce to the
+    same core word "angular", even though neither phrase appears verbatim.
+    """
+    text_words = _words(text)
+    for role in profile.roles:
+        core = _role_core_words(role)
+        if core and core.issubset(text_words):
+            return True
+    return False
 
 
 def location_matches(job: JobRecord, profile: Profile) -> bool:
