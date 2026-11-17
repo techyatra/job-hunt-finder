@@ -9,29 +9,166 @@ ranking the best matches.
 Not tied to any one profession or city — works for any role, any skill set,
 any location you type in.
 
-## Setup
+This README has two parts:
+
+- **[Step-by-step local setup](#step-by-step-local-setup)** — do this once, from zero, even if you've never used Python or Git before.
+- **[Using the tool](#using-the-tool)** — adding your resume, search profile, running it, reading the output.
+
+---
+
+## Step-by-step local setup
+
+Do these steps in order, on your own computer (Windows, macOS, or Linux).
+Everything below runs in a **terminal** — on Windows that's "Command Prompt"
+or "PowerShell", on macOS it's "Terminal" (search for it in Spotlight), on
+Linux it's whatever terminal app your distro ships with.
+
+### Step 1 — Install Python
+
+You need **Python 3.10 or newer**.
+
+Check if you already have it:
+
+```bash
+python3 --version
+```
+
+(On Windows, try `python --version` if `python3` isn't recognized.)
+
+If that prints `Python 3.10.x` or higher, skip to Step 2. Otherwise:
+
+**Windows:**
+1. Go to [python.org/downloads](https://www.python.org/downloads/) and download the latest Python 3 installer.
+2. Run it. **Check the box that says "Add Python to PATH"** before clicking Install — this is the step people most often miss, and without it `python` won't work in the terminal.
+3. Open a new Command Prompt and confirm: `python --version`.
+
+**macOS:**
+1. Install [Homebrew](https://brew.sh/) if you don't have it (one command from their site).
+2. Run: `brew install python`
+3. Confirm: `python3 --version`
+
+**Linux (Debian/Ubuntu):**
+```bash
+sudo apt update
+sudo apt install python3 python3-pip python3-venv
+```
+
+### Step 2 — Install Git
+
+You need Git to clone (download) the repository.
+
+Check if you have it:
+
+```bash
+git --version
+```
+
+If not:
+- **Windows:** download from [git-scm.com/downloads](https://git-scm.com/downloads) and run the installer (defaults are fine).
+- **macOS:** `brew install git`, or it may prompt you to install Xcode Command Line Tools the first time you run `git`.
+- **Linux:** `sudo apt install git`
+
+### Step 3 — Clone this repository
+
+This downloads a copy of the project to your computer. Pick a folder you're
+comfortable working in (e.g. your Documents folder), open a terminal there,
+and run:
+
+```bash
+git clone https://github.com/techyatra/job-hunt-finder.git
+cd job-hunt-finder
+```
+
+You should now be inside the `job-hunt-finder` folder — everything below
+assumes your terminal is in this folder.
+
+### Step 4 — Create a virtual environment (recommended)
+
+A virtual environment keeps this project's Python packages separate from
+everything else on your computer, so they can't conflict with other
+projects. It's optional but strongly recommended.
+
+```bash
+python3 -m venv .venv
+```
+
+Activate it (you need to do this **every time** you open a new terminal to
+work on this project):
+
+- **Windows (Command Prompt):** `.venv\Scripts\activate.bat`
+- **Windows (PowerShell):** `.venv\Scripts\Activate.ps1`
+- **macOS/Linux:** `source .venv/bin/activate`
+
+Your terminal prompt should now show `(.venv)` at the start of the line.
+If you skip this step, everything still works — the packages just install
+to your system Python instead of an isolated one.
+
+### Step 5 — Install the required packages
+
+With your virtual environment activated (or not, if you skipped Step 4):
 
 ```bash
 pip install -r requirements.txt
 ```
 
-## 1. Add your resume
+(On some systems you may need `pip3` instead of `pip`.)
 
-Drop a single resume file into `input/` as either:
+This installs: `python-jobspy` (LinkedIn/Indeed/Glassdoor/Google search),
+`requests` + `beautifulsoup4` + `lxml` (for the portal scrapers),
+`pandas` + `openpyxl` (for building the Excel file), and `pypdf` +
+`python-docx` (for reading your resume).
 
-- `input/resume.pdf`
+If you hit a permissions error, do **not** use `sudo pip install` — activate
+the virtual environment from Step 4 first, then re-run the command.
+
+### Step 6 — You're set up
+
+Continue to [Using the tool](#using-the-tool) below.
+
+Every time you come back to use the tool later, you only need to:
+```bash
+cd job-hunt-finder
+source .venv/bin/activate   # or the Windows equivalent from Step 4
+python run.py
+```
+
+---
+
+## Using the tool
+
+### 1. Add your resume
+
+Drop your resume into the `input/` folder. It **must be named exactly**:
+
+- `input/resume.pdf`, or
 - `input/resume.docx`
 
-The tool reads it to auto-detect your skills (from a built-in catalog of
-tech/business skills) and estimate your years of experience.
+Either format works equally well — a PDF exported from Word, a PDF from
+Canva/LinkedIn, a `.docx` file, it doesn't matter, as long as the filename
+is exactly `resume.pdf` or `resume.docx` (lowercase, no version numbers or
+extra words). The tool looks for that exact filename to find your resume —
+if you name it `Umang_Resume_Final_v2.pdf`, it will **not** be found, and
+you'll see a warning printed when you run the tool.
 
-## 2. Tell it what you're looking for
+If you have multiple resume versions, pick the one you want this run to use
+and copy/rename it to `input/resume.pdf` (or `.docx`).
+
+The tool reads this file to auto-detect:
+- your **skills** (matched against a built-in catalog of ~150 common tech/business skills), and
+- your **years of experience** (from an explicit "X years of experience" line, or by summing employment date ranges like "Jan 2023 – Present").
+
+You can skip the resume entirely and type your skills/experience manually
+instead — see step 2.
+
+### 2. Tell it what you're looking for
+
+Copy the example profile file:
 
 ```bash
 cp input/search_profile.txt.example input/search_profile.txt
 ```
 
-Edit `input/search_profile.txt`:
+Open `input/search_profile.txt` in any text editor and fill it in:
 
 ```
 roles: Java Developer, Backend Engineer, Full Stack Developer
@@ -40,31 +177,44 @@ skills:
 experience_years:
 ```
 
-- `roles` — comma-separated job titles to search for. Required.
-- `locations` — comma-separated cities. Include `Remote` to also pull
-  remote-friendly roles. Leave blank to search without a location filter.
-- `skills` — optional. Leave blank to auto-detect from your resume.
-- `experience_years` — optional. Leave blank to auto-estimate from your resume.
+| Field | Required? | What it does |
+|---|---|---|
+| `roles` | **Yes** | Comma-separated job titles to search for. A job must match at least one of these (in its title or description) to be kept. |
+| `locations` | No | Comma-separated cities. Include `Remote` to also pull remote-friendly roles. Leave blank to search without a location filter (will return jobs from anywhere). |
+| `skills` | No | Comma-separated skills, e.g. `Java, Spring Boot, MySQL`. Leave blank to auto-detect from your resume. If you type anything here, it **overrides** auto-detection entirely. |
+| `experience_years` | No | A number, e.g. `2` or `1.5`. Leave blank to auto-estimate from your resume. If you type a number here, it **overrides** auto-detection entirely. |
 
-## 3. Run it
+You do **not** need both a resume and manually-typed skills/experience —
+either one alone is enough. Use both if you want manual values to take
+priority over what the resume parser detects.
+
+### 3. Run it
 
 ```bash
 python run.py
 ```
 
-Output lands in `output/Job_Matches_<timestamp>.xlsx` with:
+You'll see progress printed to the terminal as each source is searched
+(this can take a few minutes — it's making real web requests, with polite
+delays between them so sites don't block it). When it finishes, it prints
+the output file path.
 
-- **Top_Matches** — best-scoring jobs across every source, start here
-- **All_Jobs** — every matching job, deduplicated, ranked by Match %
-- One sheet per source (LinkedIn, Naukri, Instahyre, …)
-- **Run_Summary** — how many jobs each source returned vs. how many passed filtering
+### 4. Read the output
+
+Output lands in `output/Job_Matches_<timestamp>.xlsx`. Open it in Excel,
+Google Sheets, or LibreOffice. It has these sheets:
+
+- **Top_Matches** — the best-scoring jobs across every source. Start here.
+- **All_Jobs** — every matching job, deduplicated, ranked by Match %.
+- One sheet per source it searched (LinkedIn, Naukri, Instahyre, …).
+- **Run_Summary** — how many jobs each source returned raw vs. how many passed filtering. Check this first if a sheet looks empty.
 
 **Match %** combines: how many of your skills appear in the job description,
-whether the role title matches what you're searching for, whether the
-location matches, and how closely the stated experience requirement fits
-your own.
+whether the role title matches what you searched for, whether the location
+matches, and how closely the job's stated experience requirement fits your
+own.
 
-## Turning sources on/off
+### Turning sources on/off
 
 Edit `SOURCES_TO_RUN` in `config.py`:
 
@@ -85,6 +235,18 @@ SOURCES_TO_RUN = {
 The Indian portal scrapers (Naukri, Instahyre, Cutshort, Foundit, Shine,
 Freshersworld) are most useful if you're job-hunting in India; turn them off
 if you're not. `jobspy`, `remotive` and `themuse` work for any country.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `python3: command not found` (or `python`) | Python isn't installed or isn't on your PATH — redo Step 1, and on Windows make sure "Add Python to PATH" was checked. |
+| `pip: command not found` | Try `pip3` instead, or `python3 -m pip install -r requirements.txt`. |
+| `ModuleNotFoundError: No module named 'X'` | You ran `python run.py` without activating the virtual environment, or without running Step 5. Activate it (Step 4) and re-run Step 5. |
+| `FileNotFoundError: ... search_profile.txt` | You haven't done Step 2 ("Tell it what you're looking for") — copy the example file and fill it in. |
+| `[profile] No resume found in input/ and no 'skills:' line set` | Either add `input/resume.pdf`/`.docx` (named exactly that), or fill in `skills:` by hand in `search_profile.txt`. |
+| A source's sheet is empty / `Run_Summary` shows 0 for a source | Normal and expected sometimes — portal scrapers depend on public pages/APIs that change or rate-limit. Check `logs/` for details, or just re-run later. This isn't something you need to "fix". |
+| Permission denied installing packages | Don't use `sudo pip install`. Use the virtual environment from Step 4 instead. |
 
 ## Notes & limitations
 
