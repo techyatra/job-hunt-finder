@@ -9,10 +9,13 @@ See input/search_profile.txt.example for the expected format.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import resume_parser
+
+_LEADING_NUMBER_PATTERN = re.compile(r"(\d+(?:\.\d+)?)")
 
 INPUT_DIR = Path(__file__).resolve().parent / "input"
 PROFILE_FILE = INPUT_DIR / "search_profile.txt"
@@ -54,6 +57,18 @@ def _split_csv(value: str) -> list[str]:
     return [v.strip() for v in value.split(",") if v.strip()]
 
 
+def _parse_experience_years(value: str) -> float | None:
+    """Accepts plain numbers ('7') as well as loose phrasing ('7+ Years', '7+', '7 yrs')."""
+    try:
+        return float(value)
+    except ValueError:
+        pass
+    match = _LEADING_NUMBER_PATTERN.search(value)
+    if match:
+        return float(match.group(1))
+    return None
+
+
 def load_profile() -> Profile:
     values = _parse_profile_file(PROFILE_FILE)
 
@@ -87,9 +102,14 @@ def load_profile() -> Profile:
 
     skills = manual_skills or detected_skills
     if manual_experience:
-        try:
-            experience_years = float(manual_experience)
-        except ValueError:
+        parsed = _parse_experience_years(manual_experience)
+        if parsed is not None:
+            experience_years = parsed
+        else:
+            print(
+                f"[profile] Could not understand experience_years: '{manual_experience}' "
+                "(use a plain number like '7') — falling back to auto-detection from your resume."
+            )
             experience_years = detected_experience
     else:
         experience_years = detected_experience
