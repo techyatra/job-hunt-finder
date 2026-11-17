@@ -64,11 +64,18 @@ def scrape_jobspy(profile: Profile) -> dict[str, list[JobRecord]]:
 
     results: dict[str, list[JobRecord]] = {}
     search_term = profile.roles[0]
-    locations = profile.locations or ["India"]
+    locations = [loc for loc in profile.locations if loc.strip().lower() not in ("remote", "work from home", "wfh")]
+    if not locations:
+        if profile.locations:
+            print(
+                "[jobspy] every location in your profile is 'Remote' — jobspy needs a real "
+                "city/country for LinkedIn/Indeed/Glassdoor/Google, so it's skipped here. "
+                "Remote roles are still covered by Remotive/The Muse."
+            )
+            return results
+        locations = ["India"]
 
     for location in locations:
-        if location.strip().lower() in ("remote", "work from home", "wfh"):
-            continue
         print(f"[jobspy] scraping location={location}")
         try:
             df = scrape_jobs(

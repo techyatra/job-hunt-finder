@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from urllib.parse import urlencode
 
-from job_utils import JobRecord, contains_any, retry, safe_str
+from job_utils import JobRecord, retry, safe_str
 from profile import Profile
 from scrapers.base import (
     _request_headers,

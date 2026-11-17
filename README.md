@@ -13,7 +13,6 @@ any location you type in.
 
 ```bash
 pip install -r requirements.txt
-playwright install chromium   # optional, only needed if a portal's API/HTML path is blocked
 ```
 
 ## 1. Add your resume
