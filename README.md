@@ -76,6 +76,22 @@ and run:
 
 ```bash
 git clone https://github.com/techyatra/job-hunt-finder.git
+```
+
+> **Important:** type/paste the **whole line above, starting with the word
+> `git clone`**. A very common mistake is pasting only the URL
+> (`https://github.com/...`) without `git clone` in front of it — that
+> fails with `'https:' is not recognized as an internal or external
+> command`, the repository never actually gets downloaded, and every step
+> after this one will then fail in confusing ways (e.g. `cd job-hunt-finder`
+> saying the path doesn't exist, or `pip install` saying
+> `requirements.txt` doesn't exist) because you're not inside the project
+> folder. If you see either of those errors, you likely hit this — just
+> run the full `git clone ...` command above first.
+
+Then move into the folder it just created:
+
+```bash
 cd job-hunt-finder
 ```
 
@@ -240,9 +256,12 @@ if you're not. `jobspy`, `remotive` and `themuse` work for any country.
 
 | Problem | Fix |
 |---|---|
+| `'https:' is not recognized as an internal or external command` | You pasted only the URL instead of the full `git clone https://...` command — see the warning in Step 3. Run the full command starting with `git clone`. |
+| `cd job-hunt-finder` says the path/system cannot find it | `git clone` either wasn't run, or failed/was incomplete (see the row above) — the folder was never created. Re-run Step 3 from the start. |
 | `python3: command not found` (or `python`) | Python isn't installed or isn't on your PATH — redo Step 1, and on Windows make sure "Add Python to PATH" was checked. |
 | `pip: command not found` | Try `pip3` instead, or `python3 -m pip install -r requirements.txt`. |
 | `ModuleNotFoundError: No module named 'X'` | You ran `python run.py` without activating the virtual environment, or without running Step 5. Activate it (Step 4) and re-run Step 5. |
+| `ERROR: Could not open requirements file: ... requirements.txt` | Your terminal isn't inside the `job-hunt-finder` folder — either `cd job-hunt-finder` failed (see above) or you opened a new terminal and didn't `cd` back into it. Run `cd job-hunt-finder` and try again. |
 | `FileNotFoundError: ... search_profile.txt` | You haven't done Step 2 ("Tell it what you're looking for") — copy the example file and fill it in. |
 | `[profile] No resume found in input/ and no 'skills:' line set` | Either add `input/resume.pdf`/`.docx` (named exactly that), or fill in `skills:` by hand in `search_profile.txt`. |
 | A source's sheet is empty / `Run_Summary` shows 0 for a source | Normal and expected sometimes — portal scrapers depend on public pages/APIs that change or rate-limit. Check `logs/` for details, or just re-run later. This isn't something you need to "fix". |
