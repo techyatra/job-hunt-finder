@@ -1,0 +1,14 @@
+# Copy this file to search_profile.txt and fill it in.
+# Lines starting with # are ignored.
+
+# Comma-separated job titles/roles to search for.
+roles: Java Developer, Backend Engineer, Full Stack Developer
+
+# Comma-separated cities to search in. Include "Remote" to also pull remote roles.
+locations: Noida, Gurugram, Remote
+
+# Optional. Leave blank to auto-detect skills from your resume (input/resume.pdf or .docx).
+skills:
+
+# Optional. Leave blank to auto-estimate years of experience from your resume.
+experience_years:

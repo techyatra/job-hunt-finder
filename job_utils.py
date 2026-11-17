@@ -1,0 +1,250 @@
+"""Shared helpers: the JobRecord type, filtering and match scoring against a Profile."""
+
+from __future__ import annotations
+
+import functools
+import re
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Callable, Optional
+from zoneinfo import ZoneInfo
+
+import config
+from profile import Profile
+
+IST = ZoneInfo(config.IST_TIMEZONE)
+
+_EXP_MIN_PATTERN = re.compile(
+    r"(?:minimum|min\.?|at\s+least|requires?)\s*(\d{1,2})\s*\+?\s*(?:years?|yrs?|yoe)", re.I
+)
+_EXP_PLUS_PATTERN = re.compile(r"\b(\d{1,2})\+\s*(?:years?|yrs?|yoe)\b", re.I)
+_EXP_RANGE_PATTERN = re.compile(r"(\d{1,2})\s*[-–to]+\s*(\d{1,2})\s*\+?\s*(?:years?|yrs?|yoe)", re.I)
+
+
+@dataclass
+class JobRecord:
+    """Normalized job row before scoring and writing to Excel."""
+
+    title: str
+    company: str
+    location: str
+    salary: str = ""
+    posted_date: Optional[datetime] = None
+    apply_link: str = ""
+    description: str = ""
+    source: str = ""
+    notes: str = ""
+    skills_matched: str = ""
+    match_pct: int = 0
+    required_experience_years: Optional[int] = None
+
+    def combined_text(self) -> str:
+        return f"{self.title} {self.company} {self.location} {self.description} {self.salary} {self.notes}"
+
+
+def now_ist() -> datetime:
+    return datetime.now(tz=IST)
+
+
+def format_dt(dt: Optional[datetime]) -> str:
+    if dt is None:
+        return ""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=IST)
+    else:
+        dt = dt.astimezone(IST)
+    return dt.strftime("%d-%m-%Y %H:%M")
+
+
+def safe_str(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, float) and str(value) == "nan":
+        return ""
+    return str(value).strip()
+
+
+def contains_any(text: str, keywords: list[str]) -> bool:
+    if not keywords:
+        return False
+    text_lower = text.lower()
+    return any(k.lower() in text_lower for k in keywords if k)
+
+
+def dedup_key(company: str, title: str) -> str:
+    return re.sub(r"\s+", "", f"{company}{title}".lower().strip())
+
+
+def parse_relative_posted(text: str) -> Optional[datetime]:
+    if not text:
+        return None
+    t = text.strip().lower()
+    now = now_ist()
+
+    if "just now" in t or "today" in t or "few hours" in t:
+        return now
+    if "minute" in t:
+        m = re.search(r"(\d+)", t)
+        return now - timedelta(minutes=int(m.group(1))) if m else now
+    if "hour" in t:
+        m = re.search(r"(\d+)", t)
+        return now - timedelta(hours=int(m.group(1))) if m else now
+    if "day" in t:
+        m = re.search(r"(\d+)", t)
+        return now - timedelta(days=int(m.group(1))) if m else now
+    if "week" in t:
+        m = re.search(r"(\d+)", t)
+        days = int(m.group(1)) * 7 if m else 7
+        return now - timedelta(days=days)
+    if "month" in t:
+        return now - timedelta(days=30)
+
+    for fmt in ("%d-%m-%Y", "%Y-%m-%d", "%d %b %Y", "%b %d, %Y"):
+        try:
+            return datetime.strptime(t[:20].strip(), fmt).replace(tzinfo=IST)
+        except ValueError:
+            continue
+    return None
+
+
+def _parse_required_experience_years(text: str) -> Optional[int]:
+    mins: list[int] = []
+    for pattern in (_EXP_MIN_PATTERN, _EXP_PLUS_PATTERN, _EXP_RANGE_PATTERN):
+        for m in pattern.finditer(text):
+            mins.append(int(m.group(1)))
+    return max(mins) if mins else None
+
+
+def extract_skills_matched(text: str, profile: Profile) -> list[str]:
+    text_lower = text.lower()
+    matched = [s for s in profile.skills if s.lower() in text_lower]
+    return list(dict.fromkeys(matched))
+
+
+def role_matches(text: str, profile: Profile) -> bool:
+    return contains_any(text, profile.roles)
+
+
+def location_matches(job: JobRecord, profile: Profile) -> bool:
+    if not profile.locations:
+        return True
+    text = f"{job.location} {job.description}"
+    if contains_any(text, profile.locations):
+        return True
+    if profile.wants_remote and contains_any(text, ["remote", "work from home", "wfh"]):
+        return True
+    return False
+
+
+def exceeds_experience_budget(job: JobRecord, profile: Profile) -> bool:
+    required = job.required_experience_years
+    if required is None:
+        required = _parse_required_experience_years(job.combined_text())
+        job.required_experience_years = required
+    if required is None:
+        return False
+    return required > profile.experience_years + config.EXPERIENCE_TOLERANCE_YEARS
+
+
+def compute_match_score(job: JobRecord, profile: Profile) -> int:
+    """0-100ish match score — skills + role + location + experience fit + recency."""
+    text = job.combined_text()
+
+    matched_skills = extract_skills_matched(text, profile)
+    job.skills_matched = ", ".join(matched_skills)
+
+    score = 0
+    if profile.skills:
+        score += int(40 * min(len(matched_skills) / max(len(profile.skills) * 0.4, 1), 1))
+    if role_matches(text, profile):
+        score += 25
+    if location_matches(job, profile):
+        score += 20
+
+    required = job.required_experience_years
+    if required is None:
+        required = _parse_required_experience_years(text)
+        job.required_experience_years = required
+    if required is not None:
+        diff = abs(required - profile.experience_years)
+        if diff <= 1:
+            score += 10
+        elif diff <= config.EXPERIENCE_TOLERANCE_YEARS:
+            score += 4
+    else:
+        score += 5  # no stated requirement — don't penalize
+
+    if job.posted_date:
+        posted = job.posted_date
+        if posted.tzinfo is None:
+            posted = posted.replace(tzinfo=IST)
+        age_hours = (now_ist() - posted.astimezone(IST)).total_seconds() / 3600
+        if age_hours <= 24:
+            score += 5
+        elif age_hours <= 72:
+            score += 2
+
+    return max(0, min(100, score))
+
+
+def passes_filters(job: JobRecord, profile: Profile) -> bool:
+    """Keep only jobs relevant to the candidate's roles/location/experience."""
+    if not job.title or len(job.title) < 3:
+        return False
+
+    text = job.combined_text()
+
+    if not role_matches(text, profile):
+        return False
+    if not location_matches(job, profile):
+        return False
+    if exceeds_experience_budget(job, profile):
+        return False
+
+    job.match_pct = compute_match_score(job, profile)
+    return True
+
+
+def build_search_combos(profile: Profile, max_combos: int = config.MAX_SEARCH_COMBOS_PER_SOURCE) -> list[tuple[str, str]]:
+    """(role, location) pairs to query a portal with, capped to keep run time reasonable."""
+    locations = [loc for loc in profile.locations if loc.strip().lower() not in ("remote", "work from home", "wfh")]
+    locations = locations or [""]
+    combos = [(role, loc) for role in profile.roles for loc in locations]
+    return combos[:max_combos] if max_combos else combos
+
+
+def retry(max_attempts: int = config.MAX_RETRIES, delay: int = config.RETRY_DELAY_SECONDS):
+    def decorator(func: Callable):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            last_error = None
+            for attempt in range(1, max_attempts + 1):
+                try:
+                    return func(*args, **kwargs)
+                except Exception as exc:  # noqa: BLE001
+                    last_error = exc
+                    if attempt < max_attempts:
+                        time.sleep(delay)
+            raise last_error
+
+        return wrapper
+
+    return decorator
+
+
+class RunLogger:
+    def __init__(self):
+        config.LOGS_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = now_ist().strftime("%Y-%m-%d_%H%M%S")
+        self.path = config.LOGS_DIR / f"run_log_{stamp}.txt"
+        self.lines: list[str] = []
+
+    def log(self, message: str) -> None:
+        stamp = now_ist().strftime("%d-%m-%Y %H:%M:%S IST")
+        line = f"[{stamp}] {message}"
+        print(line)
+        self.lines.append(line)
+
+    def save(self) -> None:
+        self.path.write_text("\n".join(self.lines) + "\n", encoding="utf-8")

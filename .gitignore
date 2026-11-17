@@ -1,0 +1,13 @@
+# Personal data — never commit anyone's resume or search profile
+input/resume.*
+input/search_profile.txt
+
+# Generated output
+output/*.xlsx
+logs/*.txt
+
+__pycache__/
+*.pyc
+.venv/
+venv/
+.DS_Store
