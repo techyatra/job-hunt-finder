@@ -125,14 +125,18 @@ With your virtual environment activated (or not, if you skipped Step 4):
 
 ```bash
 pip install -r requirements.txt
+playwright install chromium
 ```
 
 (On some systems you may need `pip3` instead of `pip`.)
 
 This installs: `python-jobspy` (LinkedIn/Indeed/Glassdoor/Google search),
 `requests` + `beautifulsoup4` + `lxml` (for the portal scrapers),
-`pandas` + `openpyxl` (for building the Excel file), and `pypdf` +
-`python-docx` (for reading your resume).
+`pandas` + `openpyxl` (for building the Excel file), `pypdf` +
+`python-docx` (for reading your resume), and `playwright` + a headless
+Chromium browser (used as Naukri's last-resort fallback — Naukri actively
+blocks plain scraping requests, so a real rendered browser session gets
+past that far more reliably).
 
 If you hit a permissions error, do **not** use `sudo pip install` — activate
 the virtual environment from Step 4 first, then re-run the command.
@@ -334,8 +338,12 @@ easier to read.
 - Portal scrapers depend on public pages/APIs that can change or rate-limit
   you. If a source returns 0 jobs, the run still completes — check the
   `Run_Summary` sheet and the `logs/` folder for what happened. **Naukri in
-  particular actively fights scrapers** and returning 0 raw jobs is common
-  and not something retrying fixes.
+  particular actively fights scrapers**, which is why it has three fallback
+  tiers (JSON API → plain HTML → headless browser via Playwright) instead of
+  one — check `logs/run_log_*.txt` for `[Naukri]` lines to see which tier
+  actually ran and what it found. If even the Playwright tier comes back
+  empty, that's Naukri's bot-detection winning that round, not a bug —
+  re-running later sometimes gets through.
 - Experience estimation from a resume is a heuristic (it looks for an
   explicit "X years of experience" line, or sums date ranges like "2021 –
   Present"). If it gets it wrong, just set `experience_years:` by hand in

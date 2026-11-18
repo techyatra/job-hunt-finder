@@ -1,13 +1,22 @@
-"""Naukri.com scraper — JSON API first, HTML fallback. Query built from the user's profile."""
+"""
+Naukri.com scraper — JSON API, then plain-HTML, then a headless-browser
+(Playwright) fallback. Query built from the user's profile.
+
+Naukri actively fights scrapers (bot detection on the API/HTML paths is
+common and documented even by the tool this one is based on), so this is
+the portal most likely to need the Playwright tier to get anything at all.
+"""
 
 from __future__ import annotations
 
+import random
 from datetime import datetime
 from urllib.parse import quote_plus
 
 from job_utils import JobRecord, build_short_search_combos, parse_relative_posted, retry, safe_str
 from profile import Profile
 from scrapers.base import (
+    USER_AGENTS,
     _request_headers,
     card_to_job,
     debug_response,
@@ -18,6 +27,12 @@ from scrapers.base import (
     soup_from_html,
     text,
 )
+
+NAUKRI_CARD_SELECTORS = [
+    (".srp-jobtuple-wrapper", ".title", ".comp-name", ".locWdth, .loc"),
+    ("article.jobTuple", "a.title", ".comp-name", ".locWdth"),
+    (".cust-job-tuple", ".title", ".comp-name", ".loc"),
+]
 
 NAUKRI_V2_API = (
     "https://www.naukri.com/jobapi/v2/search"
@@ -111,45 +126,105 @@ def _scrape_naukri_api(combos: list[tuple[str, str]]) -> list[JobRecord]:
     return jobs
 
 
+def _slug_url(term: str, location: str) -> str:
+    slug_term = term.strip().lower().replace(" ", "-")
+    slug_loc = location.strip().lower().replace(" ", "-")
+    return f"https://www.naukri.com/{slug_term}-jobs" + (f"-in-{slug_loc}" if slug_loc else "")
+
+
+def _parse_naukri_cards(html: str, url: str, seen: set) -> list[JobRecord]:
+    """Shared card-parsing logic for both the plain-HTML fetch and the
+    Playwright-rendered HTML — Naukri's markup is the same either way."""
+    jobs: list[JobRecord] = []
+    soup = soup_from_html(html)
+    for container_sel, title_sel, company_sel, loc_sel in NAUKRI_CARD_SELECTORS:
+        for card in soup.select(container_sel):
+            title_el = card.select_one(title_sel)
+            if not title_el:
+                continue
+            link = title_el.get("href", url)
+            if link.startswith("/"):
+                link = "https://www.naukri.com" + link
+            if link in seen:
+                continue
+            seen.add(link)
+            job = card_to_job(
+                text(title_el), text(card.select_one(company_sel)),
+                text(card.select_one(loc_sel)), link, text(card), source="Naukri",
+            )
+            if job:
+                jobs.append(job)
+    if not jobs:
+        for job in extract_by_patterns(html, "https://www.naukri.com", "Naukri"):
+            if job.apply_link not in seen:
+                seen.add(job.apply_link)
+                jobs.append(job)
+    return jobs
+
+
 def _scrape_naukri_html(combos: list[tuple[str, str]]) -> list[JobRecord]:
     jobs: list[JobRecord] = []
-    seen = set()
+    seen: set = set()
     session = new_session(referer="https://www.google.com/")
 
-    for role, location in combos:
-        slug_role = role.strip().lower().replace(" ", "-")
-        slug_loc = location.strip().lower().replace(" ", "-")
-        url = f"https://www.naukri.com/{slug_role}-jobs" + (f"-in-{slug_loc}" if slug_loc else "")
+    for term, location in combos:
+        url = _slug_url(term, location)
         try:
-            html = fetch_html(url, session=session, label=f"naukri_html_{slug_role}")
-            soup = soup_from_html(html)
-            for container_sel, title_sel, company_sel, loc_sel in [
-                (".srp-jobtuple-wrapper", ".title", ".comp-name", ".locWdth, .loc"),
-                ("article.jobTuple", "a.title", ".comp-name", ".locWdth"),
-            ]:
-                for card in soup.select(container_sel):
-                    title_el = card.select_one(title_sel)
-                    if not title_el:
-                        continue
-                    link = title_el.get("href", url)
-                    if link.startswith("/"):
-                        link = "https://www.naukri.com" + link
-                    if link in seen:
-                        continue
-                    seen.add(link)
-                    job = card_to_job(
-                        text(title_el), text(card.select_one(company_sel)),
-                        text(card.select_one(loc_sel)), link, text(card), source="Naukri",
-                    )
-                    if job:
-                        jobs.append(job)
-            if not jobs:
-                for job in extract_by_patterns(html, "https://www.naukri.com", "Naukri"):
-                    if job.apply_link not in seen:
-                        seen.add(job.apply_link)
-                        jobs.append(job)
+            html = fetch_html(url, session=session, label=f"naukri_html_{term}")
+            jobs.extend(_parse_naukri_cards(html, url, seen))
         except Exception as exc:  # noqa: BLE001
             print(f"[DEBUG naukri_html] {url}: {exc}")
+
+    return jobs
+
+
+def _scrape_naukri_playwright(combos: list[tuple[str, str]]) -> list[JobRecord]:
+    """
+    Last resort: render the page in a real (headless) browser. Naukri's API
+    and plain-HTML paths frequently come back empty for bot-shaped requests;
+    a rendered browser session with a normal user-agent gets past that far
+    more often, at the cost of being much slower.
+    """
+    jobs: list[JobRecord] = []
+    seen: set = set()
+
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("[Naukri] Playwright not installed — skipping (pip install playwright && playwright install chromium)")
+        return jobs
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(
+            headless=True,
+            args=["--disable-blink-features=AutomationControlled"],
+        )
+        context = browser.new_context(user_agent=random.choice(USER_AGENTS), locale="en-IN")
+        context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
+        page = context.new_page()
+
+        for term, location in combos:
+            url = _slug_url(term, location)
+            try:
+                print(f"[Naukri] Playwright loading {url}")
+                polite_delay()
+                page.goto(url, wait_until="domcontentloaded", timeout=90000)
+                page.wait_for_timeout(5000)
+                page.mouse.wheel(0, 1500)
+                page.wait_for_timeout(3000)
+
+                for sel, *_ in NAUKRI_CARD_SELECTORS:
+                    try:
+                        page.wait_for_selector(sel, timeout=8000)
+                        break
+                    except Exception:  # noqa: BLE001
+                        continue
+
+                jobs.extend(_parse_naukri_cards(page.content(), url, seen))
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Naukri] Playwright error for {url}: {exc}")
+
+        browser.close()
 
     return jobs
 
@@ -161,5 +236,11 @@ def scrape_naukri(profile: Profile) -> list[JobRecord]:
     jobs = _scrape_naukri_api(combos)
     if jobs:
         return jobs
-    print("[Naukri] API empty — trying HTML...")
-    return _scrape_naukri_html(combos)
+
+    print("[Naukri] API empty — trying plain HTML...")
+    jobs = _scrape_naukri_html(combos)
+    if jobs:
+        return jobs
+
+    print("[Naukri] Plain HTML empty too — trying headless-browser fallback...")
+    return _scrape_naukri_playwright(combos)
