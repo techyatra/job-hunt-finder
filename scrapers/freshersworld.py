@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from job_utils import JobRecord, build_search_combos, retry
+from job_utils import JobRecord, build_short_search_combos, dedupe_jobs, retry
 from profile import Profile
 from scrapers.base import card_to_job, fetch_html, new_session, soup_from_html, text
 
@@ -54,9 +54,10 @@ def _parse_freshersworld(html: str, role_hint: str) -> list[JobRecord]:
 
 @retry()
 def scrape_freshersworld(profile: Profile) -> list[JobRecord]:
+    # Freshersworld's URLs are keyword slugs too — short term, not a full role phrase.
     jobs: list[JobRecord] = []
     session = new_session(referer="https://www.google.com/")
-    combos = build_search_combos(profile, max_combos=3)
+    combos = build_short_search_combos(profile, max_combos=3)
 
     for role, location in combos:
         slug = role.lower().replace(" ", "-")
@@ -69,4 +70,4 @@ def scrape_freshersworld(profile: Profile) -> list[JobRecord]:
         except Exception as exc:  # noqa: BLE001
             print(f"[Freshersworld] failed for {url}: {exc}")
 
-    return jobs
+    return dedupe_jobs(jobs)

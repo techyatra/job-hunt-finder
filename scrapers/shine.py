@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-from job_utils import JobRecord, build_search_combos, retry
+from job_utils import JobRecord, build_short_search_combos, dedupe_jobs, retry
 from profile import Profile
 from scrapers.base import card_to_job, extract_by_patterns, fetch_html, soup_from_html, text
 
 
 @retry()
 def scrape_shine(profile: Profile) -> list[JobRecord]:
+    # Shine's URLs are keyword slugs (shine.com/job-search/angular-jobs), so a
+    # short term works far better than a full role phrase.
     jobs: list[JobRecord] = []
-    combos = build_search_combos(profile, max_combos=3)
+    combos = build_short_search_combos(profile, max_combos=3)
 
     for role, location in combos:
         slug_role = role.lower().replace(" ", "-")
@@ -43,4 +45,4 @@ def scrape_shine(profile: Profile) -> list[JobRecord]:
         if not found_any:
             jobs.extend(extract_by_patterns(html, "https://www.shine.com", "Shine"))
 
-    return jobs
+    return dedupe_jobs(jobs)

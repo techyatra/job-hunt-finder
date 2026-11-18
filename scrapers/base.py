@@ -11,7 +11,7 @@ from urllib.parse import urljoin
 import requests
 from bs4 import BeautifulSoup
 
-from job_utils import JobRecord, parse_relative_posted, safe_str
+from job_utils import JobRecord, clean_location, parse_relative_posted, safe_str
 
 USER_AGENTS = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
@@ -111,7 +111,7 @@ def card_to_job(
     return JobRecord(
         title=title,
         company=company or "Unknown",
-        location=location or "",
+        location=clean_location(location) or "",
         salary=salary,
         posted_date=guess_posted_from_card(card_text),
         apply_link=link,

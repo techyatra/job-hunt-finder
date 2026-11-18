@@ -8,7 +8,7 @@ from typing import Optional
 import pandas as pd
 
 import config
-from job_utils import JobRecord, safe_str
+from job_utils import JobRecord, clean_location, safe_str
 from profile import Profile
 
 
@@ -45,7 +45,7 @@ def _row_to_job(row) -> Optional[JobRecord]:
     return JobRecord(
         title=title,
         company=safe_str(row.get("company")) or "Unknown",
-        location=location,
+        location=clean_location(location),
         salary=salary,
         posted_date=posted_dt,
         apply_link=safe_str(row.get("job_url") or row.get("job_url_direct")),

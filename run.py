@@ -9,17 +9,28 @@ roles and locations you want, then run:
 
 It searches LinkedIn, Indeed, Naukri, Instahyre, Cutshort, Foundit, Shine,
 Freshersworld, Remotive and The Muse, scores every job against your resume
-and search profile, and writes an Excel file to output/.
+and search profile, and merges the results into output/Job_Matches.xlsx —
+one persistent file that accumulates across runs (new jobs get added,
+nothing you've already seen or marked Applied gets overwritten).
 """
 
 from __future__ import annotations
 
 import sys
+from datetime import datetime
 
 import config
 import excel_writer
 import profile as profile_module
-from job_utils import JobRecord, RunLogger, now_ist, passes_filters
+from job_utils import (
+    JobRecord,
+    RunLogger,
+    dedupe_jobs,
+    job_to_row,
+    now_ist,
+    passes_filters,
+    passes_recency,
+)
 from scrapers.jobspy_source import scrape_jobspy
 
 
@@ -36,9 +47,48 @@ def _run_source(name: str, fetch_fn, logger: RunLogger) -> list[JobRecord]:
         return []
 
 
+def _check_run_frequency(logger: RunLogger) -> None:
+    """Warns (doesn't block) if run.py was already run recently today."""
+    if not config.LAST_RUN_FILE.exists():
+        return
+    try:
+        last_run = datetime.fromisoformat(config.LAST_RUN_FILE.read_text().strip())
+    except ValueError:
+        return
+    hours_since = (now_ist() - last_run).total_seconds() / 3600
+    if hours_since < config.MIN_HOURS_BETWEEN_RUNS:
+        message = (
+            f"You last ran this {hours_since:.1f} hour(s) ago. Running again this soon "
+            f"is fine, but most sources only look back {config.SUBSEQUENT_RUN_LOOKBACK_HOURS}h, "
+            "so you'll likely see few or no new jobs beyond what's already in your Excel file. "
+            f"Recommended: run about once every {config.MIN_HOURS_BETWEEN_RUNS}+ hours."
+        )
+        banner = "!" * 70
+        print(f"\n{banner}\nWARNING: {message}\n{banner}\n")
+        logger.log(f"WARNING: {message}")
+
+
+def _record_run_time() -> None:
+    config.LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    config.LAST_RUN_FILE.write_text(now_ist().isoformat())
+
+
 def main() -> int:
     logger = RunLogger()
     logger.log("=== Job Hunt Finder run started ===")
+
+    is_first_run = not config.OUTPUT_FILE.exists()
+    lookback_hours = (
+        config.FIRST_RUN_LOOKBACK_DAYS * 24 if is_first_run else config.SUBSEQUENT_RUN_LOOKBACK_HOURS
+    )
+    if is_first_run:
+        logger.log(
+            f"No existing {config.OUTPUT_FILE.name} found — this is the first run, "
+            f"looking back {config.FIRST_RUN_LOOKBACK_DAYS} days to seed your tracker."
+        )
+    else:
+        logger.log(f"Existing {config.OUTPUT_FILE.name} found — looking back {lookback_hours}h for new jobs.")
+        _check_run_frequency(logger)
 
     candidate = profile_module.load_profile()
 
@@ -47,9 +97,17 @@ def main() -> int:
 
     def keep(source_label: str, jobs: list[JobRecord]) -> None:
         raw_counts[source_label] = raw_counts.get(source_label, 0) + len(jobs)
-        kept = [j for j in jobs if passes_filters(j, candidate)]
-        results_by_source.setdefault(source_label, []).extend(kept)
-        logger.log(f"  {source_label}: kept {len(kept)}/{len(jobs)} after filtering")
+        survivors = [j for j in jobs if passes_filters(j, candidate) and passes_recency(j, lookback_hours)]
+        survivors = dedupe_jobs(survivors)
+        existing = results_by_source.setdefault(source_label, [])
+        existing_keys = {(j.company.lower(), j.title.lower()) for j in existing}
+        for job in survivors:
+            k = (job.company.lower(), job.title.lower())
+            if k in existing_keys:
+                continue
+            existing_keys.add(k)
+            existing.append(job)
+        logger.log(f"  {source_label}: kept {len(survivors)}/{len(jobs)} after filtering")
 
     # --- Indian job portals ---
     from scrapers import (
@@ -103,19 +161,20 @@ def main() -> int:
     else:
         logger.log("The Muse: skipped (disabled in config.py)")
 
-    config.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    timestamp = now_ist().strftime("%Y-%m-%d_%H%M")
-    output_path = str(config.OUTPUT_DIR / config.OUTPUT_FILENAME_PATTERN.format(timestamp=timestamp))
+    rows_by_source = {source: [job_to_row(j) for j in jobs] for source, jobs in results_by_source.items()}
 
-    excel_writer.write_results(results_by_source, raw_counts, output_path)
-    logger.log(f"Excel written: {output_path}")
+    stats = excel_writer.write_results(rows_by_source, raw_counts, str(config.OUTPUT_FILE))
+    logger.log(f"Excel updated: {config.OUTPUT_FILE}")
     logger.save()
+    _record_run_time()
 
-    total_kept = sum(len(jobs) for jobs in results_by_source.values())
+    total_new = sum(s.get("new", 0) for s in stats.values())
+    total_in_sheets = sum(s.get("total_in_sheet", 0) for s in stats.values())
     print("=" * 50)
     print("Job Hunt Finder — run complete")
-    print(f"Total matching jobs: {total_kept}")
-    print(f"Excel file: {output_path}")
+    print(f"New/updated matches this run: {total_new}")
+    print(f"Total jobs now tracked (across all sources, deduped per sheet): {total_in_sheets}")
+    print(f"Excel file: {config.OUTPUT_FILE}")
     print("=" * 50)
     return 0
 

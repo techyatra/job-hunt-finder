@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
-from job_utils import JobRecord, retry
+from job_utils import JobRecord, dedupe_jobs, primary_search_terms, retry
 from profile import Profile
 from scrapers.base import card_to_job, extract_by_patterns, fetch_html, soup_from_html, text
 
 
-@retry()
-def scrape_cutshort(profile: Profile) -> list[JobRecord]:
-    term = (profile.roles[:1] or ["developer"])[0]
+def _scrape_one_term(term: str) -> list[JobRecord]:
     url = f"https://cutshort.io/jobs/{term.lower().replace(' ', '-')}"
     try:
         html = fetch_html(url, label="cutshort_html")
     except Exception as exc:  # noqa: BLE001
-        print(f"[Cutshort] fetch failed: {exc}")
+        print(f"[Cutshort] fetch failed for '{term}': {exc}")
         return []
 
     soup = soup_from_html(html)
@@ -38,3 +36,15 @@ def scrape_cutshort(profile: Profile) -> list[JobRecord]:
         jobs = extract_by_patterns(html, "https://cutshort.io", "Cutshort")
 
     return jobs
+
+
+@retry()
+def scrape_cutshort(profile: Profile) -> list[JobRecord]:
+    # Cutshort's URLs are tech-keyword slugs (cutshort.io/jobs/java,
+    # cutshort.io/jobs/angular) — a full role phrase like "Senior Angular
+    # Developer" doesn't correspond to a real page there.
+    terms = primary_search_terms(profile, max_terms=3)
+    jobs: list[JobRecord] = []
+    for term in terms:
+        jobs.extend(_scrape_one_term(term))
+    return dedupe_jobs(jobs)

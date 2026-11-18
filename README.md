@@ -217,18 +217,62 @@ the output file path.
 
 ### 4. Read the output
 
-Output lands in `output/Job_Matches_<timestamp>.xlsx`. Open it in Excel,
-Google Sheets, or LibreOffice. It has these sheets:
+Output is **one persistent file**: `output/Job_Matches.xlsx`. The first run
+creates it; every run after that **merges into the same file** — it doesn't
+create a new timestamped file each time. New jobs get added, jobs you've
+already seen stay as they were, and nothing is ever silently overwritten.
+
+It has these sheets:
 
 - **Top_Matches** — the best-scoring jobs across every source. Start here.
 - **All_Jobs** — every matching job, deduplicated, ranked by Match %.
 - One sheet per source it searched (LinkedIn, Naukri, Instahyre, …).
-- **Run_Summary** — how many jobs each source returned raw vs. how many passed filtering. Check this first if a sheet looks empty.
+- **Run_Summary** — an append-only log: every run adds a new block of rows (one per source) showing jobs found raw, genuinely new jobs added, and total now tracked. Old runs' rows are never deleted, so you can see history. Check this if a sheet looks empty.
 
-**Match %** combines: how many of your skills appear in the job description,
-whether the role title matches what you searched for, whether the location
-matches, and how closely the job's stated experience requirement fits your
-own.
+Each job row has:
+
+- **Date Added** — the date *you* first found this job (set once, never changes on later runs, even if the posting's own "Posted Date" is older).
+- **Applied?** — blank by default. Type `Y` in this cell once you've applied. **This is preserved forever** — re-running the tool never clears it or removes that row's "applied" status, even if that portal stops listing the job.
+- **Match %** — combines: how many of your skills appear in the job description, whether the role title matches what you searched for, whether the location matches, and how closely the job's stated experience requirement fits your own.
+
+A job already in your file that gets found again on a later run has its
+*other* fields (Posted Date, Apply Link, Match %, Skills Matched) refreshed
+to the latest values — only Date Added and Applied? are protected from being
+overwritten.
+
+**How long do jobs stay in the file?** A job you haven't marked Applied gets
+dropped automatically once its Date Added is more than `MAX_TRACKED_AGE_DAYS`
+(default 30) days old, just to stop the file growing forever with postings
+you've effectively passed on. Anything marked `Applied? = Y` is never
+dropped, regardless of age.
+
+### How far back it looks
+
+- **First run** (no `output/Job_Matches.xlsx` yet): looks back
+  `FIRST_RUN_LOOKBACK_DAYS` (default **7 days**) so your tracker starts with a
+  reasonable number of jobs instead of just the last few hours.
+- **Every run after that**: only keeps jobs posted within
+  `SUBSEQUENT_RUN_LOOKBACK_HOURS` (default **24 hours**) — the idea is you run
+  it roughly daily and only want what's newly posted since last time. Jobs
+  whose posted date we couldn't detect are kept either way (lots of sources
+  don't reliably report one, and we'd rather keep an undated job than
+  silently drop it).
+
+Both are editable in `config.py` if you want a different window.
+
+### Running it more than once a day
+
+The tool will still run — nothing is blocked — but it prints a clear warning
+if you run it again sooner than `MIN_HOURS_BETWEEN_RUNS` (default 20 hours)
+after your last run, since the 24-hour lookback window above means a same-day
+re-run will mostly just re-find what's already in your file:
+
+```
+WARNING: You last ran this 0.3 hour(s) ago. Running again this soon is fine,
+but most sources only look back 24h, so you'll likely see few or no new jobs
+beyond what's already in your Excel file. Recommended: run about once every
+20+ hours.
+```
 
 ### Turning sources on/off
 
@@ -252,6 +296,24 @@ The Indian portal scrapers (Naukri, Instahyre, Cutshort, Foundit, Shine,
 Freshersworld) are most useful if you're job-hunting in India; turn them off
 if you're not. `jobspy`, `remotive` and `themuse` work for any country.
 
+**Google Jobs and Glassdoor** are supported by the underlying `jobspy`
+package but off by default — in practice they tend to return fewer/staler
+India results than LinkedIn+Indeed. To turn them on, edit `JOBSPY_SITES` in
+`config.py`:
+
+```python
+JOBSPY_SITES = ["linkedin", "indeed", "google", "glassdoor"]
+```
+
+**A note on the `roles:` field** — the matcher strips generic title words
+(Senior, Lead, Engineer, Developer, Technical, etc.) and matches on what's
+left, so `Senior Angular Developer` will correctly match a listing titled
+just "Frontend Developer (Angular)". You don't need to list every possible
+title variant — a handful of roles covering your actual domain keywords
+(e.g. `Angular Developer, Frontend Developer, UI Developer`) works at least
+as well as eighteen near-duplicate phrasings, and keeps `search_profile.txt`
+easier to read.
+
 ## Troubleshooting
 
 | Problem | Fix |
@@ -271,10 +333,18 @@ if you're not. `jobspy`, `remotive` and `themuse` work for any country.
 
 - Portal scrapers depend on public pages/APIs that can change or rate-limit
   you. If a source returns 0 jobs, the run still completes — check the
-  `Run_Summary` sheet and the `logs/` folder for what happened.
+  `Run_Summary` sheet and the `logs/` folder for what happened. **Naukri in
+  particular actively fights scrapers** and returning 0 raw jobs is common
+  and not something retrying fixes.
 - Experience estimation from a resume is a heuristic (it looks for an
   explicit "X years of experience" line, or sums date ranges like "2021 –
   Present"). If it gets it wrong, just set `experience_years:` by hand in
   `input/search_profile.txt`.
+- Some portals' own data has quirks we can't fully control — e.g. a location
+  field that repeats itself ("Gurugram, India, Gurugram"). We collapse exact
+  duplicate segments automatically; anything odder than that is the
+  portal's own data, not something broken on our end.
 - Your resume and `search_profile.txt` are listed in `.gitignore` — they
   won't be committed if you fork/push this repo.
+- `output/Job_Matches.xlsx` is also gitignored — it's your personal tracker,
+  not something to commit either.

@@ -76,6 +76,38 @@ def dedup_key(company: str, title: str) -> str:
     return re.sub(r"\s+", "", f"{company}{title}".lower().strip())
 
 
+def dedupe_jobs(jobs: list[JobRecord]) -> list[JobRecord]:
+    """Drop jobs whose (company, title) we've already seen in this list — some
+    sources return the same posting more than once (e.g. once per search
+    location/term), with no dedup of their own."""
+    seen: set[str] = set()
+    unique: list[JobRecord] = []
+    for job in jobs:
+        key = dedup_key(job.company, job.title)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(job)
+    return unique
+
+
+def clean_location(location: str) -> str:
+    """Collapse repeated comma-separated segments some APIs return verbatim,
+    e.g. 'Gurugram, India, Gurugram' -> 'Gurugram, India'."""
+    if not location:
+        return location
+    parts = [p.strip() for p in location.split(",") if p.strip()]
+    seen: set[str] = set()
+    deduped = []
+    for part in parts:
+        key = part.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(part)
+    return ", ".join(deduped)
+
+
 def parse_relative_posted(text: str) -> Optional[datetime]:
     if not text:
         return None
@@ -246,6 +278,73 @@ def build_search_combos(profile: Profile, max_combos: int = config.MAX_SEARCH_CO
     locations = locations or [""]
     combos = [(role, loc) for role in profile.roles for loc in locations]
     return combos[:max_combos] if max_combos else combos
+
+
+def primary_search_terms(profile: Profile, max_terms: int = 3) -> list[str]:
+    """
+    Short, keyword-style search terms — needed for portals that build a URL
+    slug or a single-keyword query from the term (e.g. naukri.com/<slug>-jobs,
+    cutshort.io/jobs/<slug>). A full role phrase like "Senior Angular
+    Developer" makes a bad slug/keyword (most portals have no page for that
+    exact phrase); its core word "angular" works far better. Prefers the
+    candidate's skills (already short, e.g. "Angular", "Java") and falls back
+    to each role's core word(s) if no skills are set.
+    """
+    if profile.skills:
+        return profile.skills[:max_terms]
+    terms: list[str] = []
+    for role in profile.roles:
+        for word in sorted(_role_core_words(role)):
+            if word not in terms:
+                terms.append(word)
+        if len(terms) >= max_terms:
+            break
+    return terms[:max_terms] or profile.roles[:max_terms]
+
+
+def build_short_search_combos(
+    profile: Profile, max_combos: int = config.MAX_SEARCH_COMBOS_PER_SOURCE
+) -> list[tuple[str, str]]:
+    """Like build_search_combos, but using primary_search_terms() instead of
+    the full role phrases — for slug/keyword-based portal searches."""
+    locations = [loc for loc in profile.locations if loc.strip().lower() not in ("remote", "work from home", "wfh")]
+    locations = locations or [""]
+    terms = primary_search_terms(profile, max_terms=max(1, max_combos // max(len(locations), 1)))
+    combos = [(term, loc) for term in terms for loc in locations]
+    return combos[:max_combos] if max_combos else combos
+
+
+def passes_recency(job: JobRecord, max_age_hours: int) -> bool:
+    """
+    True if the job is within max_age_hours, OR if we don't know its posted
+    date at all (many portals don't reliably report one — we'd rather keep an
+    undated job than silently drop it).
+    """
+    if job.posted_date is None:
+        return True
+    posted = job.posted_date
+    posted = posted.replace(tzinfo=IST) if posted.tzinfo is None else posted.astimezone(IST)
+    age_hours = (now_ist() - posted).total_seconds() / 3600
+    return age_hours <= max_age_hours
+
+
+def job_to_row(job: JobRecord) -> dict:
+    """JobRecord -> a plain dict keyed by config.SHEET_COLUMNS, ready for
+    excel_writer to merge with history. Date Added / Applied? are filled in
+    during that merge, not here, since only the merge step knows whether this
+    job already existed."""
+    return {
+        "Job Title": job.title,
+        "Company": job.company,
+        "Location": job.location,
+        "Salary (if shown)": job.salary,
+        "Posted Date": format_dt(job.posted_date),
+        "Apply Link": job.apply_link,
+        "Skills Matched": job.skills_matched,
+        "Match %": job.match_pct,
+        "Source": job.source,
+        "Notes": job.notes,
+    }
 
 
 def retry(max_attempts: int = config.MAX_RETRIES, delay: int = config.RETRY_DELAY_SECONDS):

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from urllib.parse import quote_plus
 
-from job_utils import JobRecord, build_search_combos, parse_relative_posted, retry, safe_str
+from job_utils import JobRecord, build_short_search_combos, parse_relative_posted, retry, safe_str
 from profile import Profile
 from scrapers.base import (
     _request_headers,
@@ -156,8 +156,8 @@ def _scrape_naukri_html(combos: list[tuple[str, str]]) -> list[JobRecord]:
 
 @retry()
 def scrape_naukri(profile: Profile) -> list[JobRecord]:
-    combos = build_search_combos(profile)
-    print(f"[Naukri] Trying JSON API for {len(combos)} role/location combos...")
+    combos = build_short_search_combos(profile)
+    print(f"[Naukri] Trying JSON API for {len(combos)} keyword/location combos...")
     jobs = _scrape_naukri_api(combos)
     if jobs:
         return jobs
