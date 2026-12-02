@@ -121,6 +121,11 @@ SUMMARY_SHEET = "Run_Summary"
 TOP_MATCHES_SIZE = 25
 TOP_MATCHES_MIN_SCORE = 30
 
+# Safe assisted-application rules. These rules only create a review queue; the
+# final application submission must still be confirmed by the user.
+ASSISTED_APPLY_SOURCES = {"Naukri", "Instahyre"}
+ASSISTED_APPLY_MIN_MATCH_PCT = 50  # strictly greater than this value
+
 SHEET_COLUMNS = [
     "Job Title",
     "Company",
@@ -132,6 +137,7 @@ SHEET_COLUMNS = [
     "Skills Matched",
     "Match %",
     "Source",
+    "Apply Eligibility",
     "Applied?",
     "Notes",
 ]

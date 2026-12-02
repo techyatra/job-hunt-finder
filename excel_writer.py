@@ -18,6 +18,7 @@ from __future__ import annotations
 import subprocess
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font
@@ -30,6 +31,27 @@ _LINK_COL = config.SHEET_COLUMNS.index("Apply Link") + 1
 _MATCH_COL_NAME = "Match %"
 _DATE_ADDED_COL_NAME = "Date Added"
 _APPLIED_COL_NAME = "Applied?"
+_APPLY_ELIGIBILITY_COL_NAME = "Apply Eligibility"
+
+
+def _write_apply_link(cell, link: object) -> bool:
+    """Write a real external hyperlink that Excel and WPS can follow.
+
+    Keeping the visible URL and the hyperlink target identical makes the
+    workbook easy to audit.  The explicit font also keeps links visibly
+    clickable after the workbook is copied into an already-open WPS/Excel
+    instance through the COM update helper.
+    """
+    value = str(link or "").strip()
+    parsed = urlsplit(value)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        return False
+
+    cell.value = value
+    cell.hyperlink = value
+    cell.style = "Hyperlink"
+    cell.font = Font(color="0563C1", underline="single")
+    return True
 
 
 def latest_pending_output(output_path: str | Path) -> Path | None:
@@ -132,6 +154,25 @@ def _is_too_old(record: dict) -> bool:
     return age_days > config.MAX_TRACKED_AGE_DAYS
 
 
+def _apply_eligibility(record: dict) -> str:
+    """Return a safe, user-reviewable application eligibility label."""
+    if _is_applied(record):
+        return "Already applied"
+
+    source = str(record.get("Source") or "").strip().casefold()
+    allowlisted = {
+        str(name).strip().casefold() for name in config.ASSISTED_APPLY_SOURCES
+    }
+    try:
+        match_pct = float(record.get(_MATCH_COL_NAME) or 0)
+    except (TypeError, ValueError):
+        match_pct = 0
+
+    if source in allowlisted and match_pct > config.ASSISTED_APPLY_MIN_MATCH_PCT:
+        return "Review required - manual submit"
+    return "Not eligible for assisted apply"
+
+
 def merge_sheet_rows(existing: dict[str, dict], fresh_rows: list[dict]) -> list[dict]:
     """Combine history with this run's fresh rows. fresh_rows have no
     Date Added/Applied? set yet — those get filled in here."""
@@ -160,6 +201,7 @@ def merge_sheet_rows(existing: dict[str, dict], fresh_rows: list[dict]) -> list[
     for key, record in merged.items():
         if key not in fresh_keys and not _is_applied(record) and _is_too_old(record):
             continue  # drop stale, un-applied history rows
+        record[_APPLY_ELIGIBILITY_COL_NAME] = _apply_eligibility(record)
         out.append(record)
     return out
 
@@ -178,10 +220,10 @@ def _write_sheet(ws: Worksheet, rows: list[dict]) -> None:
         link = row.get("Apply Link")
         if link:
             cell = ws.cell(ws.max_row, _LINK_COL)
-            cell.hyperlink = str(link)
-            cell.style = "Hyperlink"
+            if not _write_apply_link(cell, link):
+                print(f"[excel_writer] Ignoring invalid Apply Link: {link!r}")
 
-    widths = [38, 24, 20, 16, 16, 14, 45, 35, 10, 14, 10, 30]
+    widths = [38, 24, 20, 16, 16, 14, 45, 35, 10, 14, 28, 10, 30]
     for idx, width in enumerate(widths[: len(config.SHEET_COLUMNS)], start=1):
         ws.column_dimensions[ws.cell(1, idx).column_letter].width = width
 

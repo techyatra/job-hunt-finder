@@ -13,7 +13,7 @@ import random
 import re
 from math import ceil
 from datetime import datetime
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urljoin
 
 import config
 from job_utils import IST, JobRecord, build_short_search_combos, parse_relative_posted, retry, safe_str
@@ -105,8 +105,11 @@ def _parse_naukri_list_item(item: dict) -> JobRecord | None:
     company = safe_str(item.get("companyName") or item.get("company"))
     location = _naukri_location(item)
     link = safe_str(item.get("urlStr") or item.get("jdURL") or item.get("jobUrl"))
-    if link and not link.startswith("http"):
-        link = "https://www.naukri.com" + link
+    if link:
+        # Naukri returns both absolute URLs and relative paths depending on
+        # which response tier answered.  urljoin handles both forms and also
+        # avoids malformed URLs for protocol-relative values (//...).
+        link = urljoin("https://www.naukri.com", link)
 
     salary = ""
     salary_detail = item.get("salaryDetail") or {}
