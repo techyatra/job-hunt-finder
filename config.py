@@ -6,6 +6,7 @@ input/search_profile.txt and drop a resume in input/ to point the tool at
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent
@@ -23,15 +24,16 @@ LAST_RUN_FILE = LOGS_DIR / "last_run.txt"
 IST_TIMEZONE = "Asia/Kolkata"
 
 # How far back (hours) to look for "recently posted" jobs where the source supports it.
-HOURS_LOOKBACK = 72
+HOURS_LOOKBACK = 7 * 24
 
 # On the very first run (no output file yet), look back this many days so the
 # tracker starts with a reasonable set of jobs instead of just today's.
 FIRST_RUN_LOOKBACK_DAYS = 7
 
-# On every later run, only keep jobs posted within this many hours — the idea
-# is you run it roughly daily and only want what's newly posted since last time.
-SUBSEQUENT_RUN_LOOKBACK_HOURS = 24
+# On every later run, keep jobs posted within this many hours. A seven-day
+# window accommodates delayed portal timestamps or less-frequent runs, while
+# deduplication still prevents repeats.
+SUBSEQUENT_RUN_LOOKBACK_HOURS = 7 * 24
 
 # Jobs with no detectable posted date are kept either way (lots of sources don't
 # reliably report one) — this window only filters jobs that DO have a date.
@@ -86,6 +88,16 @@ JOBSPY_SITES = ["linkedin", "indeed"]
 JOBSPY_RESULTS_WANTED = 40
 JOBSPY_COUNTRY_INDEED = "India"
 
+# Optional Google Sheets mirror. Set JOB_HUNT_GOOGLE_SHEET_ID and provide a
+# service-account JSON file shared with the target Google Sheet before enabling.
+GOOGLE_SHEETS_ENABLED = os.getenv("JOB_HUNT_GOOGLE_SHEETS_ENABLED", "").strip().lower() in {
+    "1", "true", "yes", "on"
+}
+GOOGLE_SHEET_ID = os.getenv("JOB_HUNT_GOOGLE_SHEET_ID", "").strip()
+GOOGLE_CREDENTIALS_FILE = Path(
+    os.getenv("JOB_HUNT_GOOGLE_CREDENTIALS_FILE", str(REPO_ROOT / "input" / "google_service_account.json"))
+)
+
 # --- Output sheets ---
 PLATFORM_SHEET_NAMES = {
     "jobspy_linkedin": "LinkedIn",
@@ -125,4 +137,11 @@ SHEET_COLUMNS = [
 ]
 
 # Run_Summary is an append-only log (one block of rows per run), not overwritten.
-SUMMARY_COLUMNS = ["Run Date/Time", "Source", "Jobs Found (raw)", "New Jobs Added", "Total In Sheet"]
+SUMMARY_COLUMNS = [
+    "Run Date/Time",
+    "Source",
+    "Jobs Found (raw)",
+    "Relevant Jobs Kept",
+    "New Jobs Added",
+    "Total In Sheet",
+]

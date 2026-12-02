@@ -1,10 +1,13 @@
 # Personal data — never commit anyone's resume or search profile
 input/resume.*
 input/search_profile.txt
+input/google_service_account*.json
+.env
 
 # Generated output
 output/*.xlsx
 logs/*.txt
+logs/scheduled_task*.log
 
 __pycache__/
 *.pyc

@@ -21,6 +21,7 @@ from datetime import datetime
 
 import config
 import excel_writer
+import google_sheets
 import profile as profile_module
 from job_utils import (
     JobRecord,
@@ -77,7 +78,12 @@ def main() -> int:
     logger = RunLogger()
     logger.log("=== Job Hunt Finder run started ===")
 
-    is_first_run = not config.OUTPUT_FILE.exists()
+    pending_output = excel_writer.latest_pending_output(config.OUTPUT_FILE)
+    history_path = pending_output or config.OUTPUT_FILE
+    if pending_output:
+        logger.log(f"Using newer pending workbook as merge history: {pending_output}")
+
+    is_first_run = not history_path.exists()
     lookback_hours = (
         config.FIRST_RUN_LOOKBACK_DAYS * 24 if is_first_run else config.SUBSEQUENT_RUN_LOOKBACK_HOURS
     )
@@ -93,12 +99,14 @@ def main() -> int:
     candidate = profile_module.load_profile()
 
     raw_counts: dict[str, int] = {}
+    kept_counts: dict[str, int] = {}
     results_by_source: dict[str, list[JobRecord]] = {}
 
     def keep(source_label: str, jobs: list[JobRecord]) -> None:
         raw_counts[source_label] = raw_counts.get(source_label, 0) + len(jobs)
         survivors = [j for j in jobs if passes_filters(j, candidate) and passes_recency(j, lookback_hours)]
         survivors = dedupe_jobs(survivors)
+        kept_counts[source_label] = kept_counts.get(source_label, 0) + len(survivors)
         existing = results_by_source.setdefault(source_label, [])
         existing_keys = {(j.company.lower(), j.title.lower()) for j in existing}
         for job in survivors:
@@ -163,8 +171,22 @@ def main() -> int:
 
     rows_by_source = {source: [job_to_row(j) for j in jobs] for source, jobs in results_by_source.items()}
 
-    stats = excel_writer.write_results(rows_by_source, raw_counts, str(config.OUTPUT_FILE))
-    logger.log(f"Excel updated: {config.OUTPUT_FILE}")
+    stats, saved_output_path = excel_writer.write_results(
+        rows_by_source,
+        raw_counts,
+        kept_counts,
+        str(config.OUTPUT_FILE),
+        existing_path=history_path,
+    )
+    logger.log(f"Excel updated: {saved_output_path}")
+    if config.GOOGLE_SHEETS_ENABLED:
+        try:
+            google_sheets.sync_google_sheet(saved_output_path)
+            logger.log("Google Sheets updated successfully")
+        except Exception as exc:  # noqa: BLE001
+            logger.log(f"Google Sheets sync FAILED (local Excel is still updated): {exc}")
+    else:
+        logger.log("Google Sheets sync skipped (not configured)")
     logger.save()
     _record_run_time()
 

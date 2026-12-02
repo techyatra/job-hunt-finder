@@ -23,7 +23,7 @@ from openpyxl.styles import Font
 from openpyxl.worksheet.worksheet import Worksheet
 
 import config
-from job_utils import IST, dedup_key, now_ist
+from job_utils import IST, job_identity, now_ist
 
 _LINK_COL = config.SHEET_COLUMNS.index("Apply Link") + 1
 _MATCH_COL_NAME = "Match %"
@@ -31,8 +31,23 @@ _DATE_ADDED_COL_NAME = "Date Added"
 _APPLIED_COL_NAME = "Applied?"
 
 
+def latest_pending_output(output_path: str | Path) -> Path | None:
+    """Return the newest lock-recovery workbook if it is newer than output."""
+    output = Path(output_path)
+    candidates = sorted(
+        output.parent.glob(f"{output.stem}.pending_*{output.suffix}"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    if not candidates:
+        return None
+    if output.exists() and candidates[0].stat().st_mtime <= output.stat().st_mtime:
+        return None
+    return candidates[0]
+
+
 def _read_existing_rows(ws: Worksheet) -> dict[str, dict]:
-    """Read an existing sheet into {dedup_key: {column_name: value}}."""
+    """Read an existing sheet into {job_identity: {column_name: value}}."""
     if ws.max_row < 1:
         return {}
     headers = [c.value for c in ws[1]]
@@ -47,7 +62,7 @@ def _read_existing_rows(ws: Worksheet) -> dict[str, dict]:
             continue
         record.setdefault(_DATE_ADDED_COL_NAME, "")
         record.setdefault(_APPLIED_COL_NAME, "")
-        rows[dedup_key(company, title)] = record
+        rows[job_identity(company, title, str(record.get("Apply Link") or ""))] = record
     return rows
 
 
@@ -79,7 +94,9 @@ def merge_sheet_rows(existing: dict[str, dict], fresh_rows: list[dict]) -> list[
     merged: dict[str, dict] = dict(existing)
 
     for row in fresh_rows:
-        key = dedup_key(str(row["Company"]), str(row["Job Title"]))
+        key = job_identity(
+            str(row["Company"]), str(row["Job Title"]), str(row.get("Apply Link") or "")
+        )
         prev = merged.get(key)
         row = dict(row)
         if prev:
@@ -90,7 +107,10 @@ def merge_sheet_rows(existing: dict[str, dict], fresh_rows: list[dict]) -> list[
             row[_APPLIED_COL_NAME] = ""
         merged[key] = row
 
-    fresh_keys = {dedup_key(str(r["Company"]), str(r["Job Title"])) for r in fresh_rows}
+    fresh_keys = {
+        job_identity(str(r["Company"]), str(r["Job Title"]), str(r.get("Apply Link") or ""))
+        for r in fresh_rows
+    }
     out = []
     for key, record in merged.items():
         if key not in fresh_keys and not _is_applied(record) and _is_too_old(record):
@@ -124,21 +144,24 @@ def _write_sheet(ws: Worksheet, rows: list[dict]) -> None:
 def write_results(
     results_by_source: dict[str, list[dict]],
     raw_counts: dict[str, int],
+    kept_counts: dict[str, int],
     output_path: str,
-) -> dict[str, dict[str, int]]:
+    existing_path: str | Path | None = None,
+) -> tuple[dict[str, dict[str, int]], Path]:
     """
     results_by_source: {source_name: [row_dict, ...]} — this run's fresh,
     filtered, deduped rows (as produced by job_utils.job_to_row), WITHOUT
     Date Added/Applied? set — merge_sheet_rows fills those in.
-    Returns {source: {"new": n, "total_in_sheet": n}} for logging.
+    Returns ({source: {"new": n, "total_in_sheet": n}}, saved_path).
     """
     out_file = Path(output_path)
+    source_file = Path(existing_path) if existing_path else out_file
     existing_wb = None
-    if out_file.exists():
+    if source_file.exists():
         try:
-            existing_wb = load_workbook(output_path)
+            existing_wb = load_workbook(source_file)
         except Exception as exc:  # noqa: BLE001
-            print(f"[excel_writer] Could not read existing {output_path} ({exc}) — starting fresh.")
+            print(f"[excel_writer] Could not read existing {source_file} ({exc}) — starting fresh.")
 
     wb = Workbook()
     wb.remove(wb.active)
@@ -146,7 +169,19 @@ def write_results(
     all_rows: dict[str, dict] = {}
     stats: dict[str, dict[str, int]] = {}
 
-    for source, fresh_rows in results_by_source.items():
+    # A source can be temporarily blocked, time out, or legitimately return
+    # zero matches.  Keep its existing sheet in that case instead of treating
+    # the missing fresh list as permission to delete the source's history.
+    existing_sources: list[str] = []
+    if existing_wb is not None:
+        existing_sources = [
+            name for name in existing_wb.sheetnames
+            if name not in {config.ALL_JOBS_SHEET, config.TOP_MATCHES_SHEET, config.SUMMARY_SHEET}
+        ]
+    source_names = list(dict.fromkeys([*results_by_source.keys(), *existing_sources]))
+
+    for source in source_names:
+        fresh_rows = results_by_source.get(source, [])
         existing_rows = {}
         if existing_wb is not None and source in existing_wb.sheetnames:
             existing_rows = _read_existing_rows(existing_wb[source])
@@ -157,11 +192,14 @@ def write_results(
 
         new_count = sum(
             1 for r in merged_rows
-            if dedup_key(str(r["Company"]), str(r["Job Title"])) not in existing_rows
+            if job_identity(str(r["Company"]), str(r["Job Title"]), str(r.get("Apply Link") or ""))
+            not in existing_rows
         )
         stats[source] = {"new": new_count, "total_in_sheet": len(merged_rows)}
         for row in merged_rows:
-            key = dedup_key(str(row["Company"]), str(row["Job Title"]))
+            key = job_identity(
+                str(row["Company"]), str(row["Job Title"]), str(row.get("Apply Link") or "")
+            )
             all_rows[key] = row
 
     all_ws = wb.create_sheet(config.ALL_JOBS_SHEET)
@@ -178,9 +216,17 @@ def write_results(
         cell.font = Font(bold=True)
     if existing_wb is not None and config.SUMMARY_SHEET in existing_wb.sheetnames:
         old_ws = existing_wb[config.SUMMARY_SHEET]
+        old_headers = [cell.value for cell in old_ws[1]]
+        has_kept_column = "Relevant Jobs Kept" in old_headers
         for old_row in old_ws.iter_rows(min_row=2, values_only=True):
             if old_row and any(old_row):
-                summary_ws.append(list(old_row))
+                values = list(old_row)
+                if not has_kept_column and len(values) >= 5:
+                    # Migrate workbooks created before Relevant Jobs Kept was
+                    # added: [date, source, raw, new, total] becomes
+                    # [date, source, raw, kept, new, total].
+                    values = [values[0], values[1], values[2], "", values[3], values[4]]
+                summary_ws.append(values)
     run_stamp = now_ist().strftime("%d-%m-%Y %H:%M")
     for source, raw_count in raw_counts.items():
         source_stats = stats.get(source, {})
@@ -188,6 +234,7 @@ def write_results(
             run_stamp,
             source,
             raw_count,
+            kept_counts.get(source, 0),
             source_stats.get("new", 0),
             source_stats.get("total_in_sheet", 0),
         ])
@@ -198,5 +245,19 @@ def write_results(
     wb._sheets = [wb[name] for name in order]  # noqa: SLF001 (openpyxl has no public reorder API)
 
     out_file.parent.mkdir(parents=True, exist_ok=True)
-    wb.save(output_path)
-    return stats
+    saved_path = out_file
+    try:
+        wb.save(out_file)
+    except PermissionError as exc:
+        # WPS/Excel locks the workbook while it is open. Preserve this run's
+        # fetched data in a recoverable file so a scheduled run never loses
+        # results just because the interactive workbook is open. The next run
+        # can merge this pending file after the lock is released.
+        stamp = now_ist().strftime("%Y%m%d_%H%M%S")
+        saved_path = out_file.with_name(f"{out_file.stem}.pending_{stamp}{out_file.suffix}")
+        wb.save(saved_path)
+        print(
+            f"[excel_writer] {out_file.name} is locked ({exc}); "
+            f"saved this run to {saved_path.name}."
+        )
+    return stats, saved_path

@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable, Optional
+from urllib.parse import urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
 import config
@@ -76,6 +77,28 @@ def dedup_key(company: str, title: str) -> str:
     return re.sub(r"\s+", "", f"{company}{title}".lower().strip())
 
 
+def job_identity(
+    company: str,
+    title: str,
+    apply_link: str = "",
+) -> str:
+    """Return a stable identity for a job listing.
+
+    A canonical application URL is the strongest identifier because one
+    company can publish multiple jobs with the same title.  Some sources do
+    not expose a URL, so the title/company fallback remains available.
+    """
+    link = safe_str(apply_link)
+    if link:
+        parts = urlsplit(link)
+        if parts.scheme and parts.netloc:
+            canonical = urlunsplit(
+                (parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"), "", "")
+            )
+            return f"url:{canonical}"
+    return f"text:{dedup_key(company, title)}"
+
+
 def dedupe_jobs(jobs: list[JobRecord]) -> list[JobRecord]:
     """Drop jobs whose (company, title) we've already seen in this list — some
     sources return the same posting more than once (e.g. once per search
@@ -83,7 +106,7 @@ def dedupe_jobs(jobs: list[JobRecord]) -> list[JobRecord]:
     seen: set[str] = set()
     unique: list[JobRecord] = []
     for job in jobs:
-        key = dedup_key(job.company, job.title)
+        key = job_identity(job.company, job.title, job.apply_link)
         if key in seen:
             continue
         seen.add(key)
@@ -130,7 +153,9 @@ def parse_relative_posted(text: str) -> Optional[datetime]:
         days = int(m.group(1)) * 7 if m else 7
         return now - timedelta(days=days)
     if "month" in t:
-        return now - timedelta(days=30)
+        m = re.search(r"(\d+)", t)
+        months = int(m.group(1)) if m else 1
+        return now - timedelta(days=30 * months)
 
     for fmt in ("%d-%m-%Y", "%Y-%m-%d", "%d %b %Y", "%b %d, %Y"):
         try:
@@ -372,12 +397,15 @@ class RunLogger:
         stamp = now_ist().strftime("%Y-%m-%d_%H%M%S")
         self.path = config.LOGS_DIR / f"run_log_{stamp}.txt"
         self.lines: list[str] = []
+        self.path.touch()
 
     def log(self, message: str) -> None:
         stamp = now_ist().strftime("%d-%m-%Y %H:%M:%S IST")
         line = f"[{stamp}] {message}"
         print(line)
         self.lines.append(line)
+        with self.path.open("a", encoding="utf-8") as log_file:
+            log_file.write(line + "\n")
 
     def save(self) -> None:
         self.path.write_text("\n".join(self.lines) + "\n", encoding="utf-8")

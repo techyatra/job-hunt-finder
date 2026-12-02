@@ -2,9 +2,23 @@
 
 from __future__ import annotations
 
+import re
+
 from job_utils import JobRecord, dedupe_jobs, primary_search_terms, retry
 from profile import Profile
-from scrapers.base import card_to_job, extract_by_patterns, fetch_html, soup_from_html, text
+from scrapers.base import card_to_job, fetch_html, soup_from_html, text
+
+
+_CUTSHORT_JOB_LINK = re.compile(r"/job/[^/?#]+/?$", re.IGNORECASE)
+
+
+def _is_job_link(link: str) -> bool:
+    """Cutshort's public search page also contains many /jobs/... navigation links.
+
+    Actual listing pages use the singular /job/<slug> route.  Accepting the
+    broader /jobs/ route turns category/navigation cards into fake jobs.
+    """
+    return bool(_CUTSHORT_JOB_LINK.search(link.split("?", 1)[0]))
 
 
 def _scrape_one_term(term: str) -> list[JobRecord]:
@@ -23,17 +37,16 @@ def _scrape_one_term(term: str) -> list[JobRecord]:
         company_el = card.select_one(".company-name, .company")
         loc_el = card.select_one(".location, .job-location")
 
-        link_el = card.select_one("a[href*='/job/']") or title_el
-        link = link_el.get("href", url) if link_el else url
+        link_el = card.select_one("a[href]")
+        link = link_el.get("href", "") if link_el else ""
         if link.startswith("/"):
             link = "https://cutshort.io" + link
+        if not _is_job_link(link):
+            continue
 
         job = card_to_job(text(title_el), text(company_el), text(loc_el), link, text(card), source="Cutshort")
         if job:
             jobs.append(job)
-
-    if not jobs:
-        jobs = extract_by_patterns(html, "https://cutshort.io", "Cutshort")
 
     return jobs
 

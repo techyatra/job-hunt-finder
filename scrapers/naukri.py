@@ -10,10 +10,13 @@ the portal most likely to need the Playwright tier to get anything at all.
 from __future__ import annotations
 
 import random
+import re
+from math import ceil
 from datetime import datetime
 from urllib.parse import quote_plus
 
-from job_utils import JobRecord, build_short_search_combos, parse_relative_posted, retry, safe_str
+import config
+from job_utils import IST, JobRecord, build_short_search_combos, parse_relative_posted, retry, safe_str
 from profile import Profile
 from scrapers.base import (
     USER_AGENTS,
@@ -34,60 +37,116 @@ NAUKRI_CARD_SELECTORS = [
     (".cust-job-tuple", ".title", ".comp-name", ".loc"),
 ]
 
-NAUKRI_V2_API = (
-    "https://www.naukri.com/jobapi/v2/search"
-    "?noOfResults=30&urlType=search_by_key_loc&searchType=adv"
-    "&keyword={keyword}&location={location}"
-)
+NAUKRI_V3_API = "https://www.naukri.com/jobapi/v3/search"
+NAUKRI_RESULTS_PER_PAGE = 20
 
 NAUKRI_API_HEADERS = {
     "appid": "109",
-    "systemid": "109",
+    "systemid": "Naukri",
     "Accept": "application/json",
     "Referer": "https://www.naukri.com/",
 }
 
 
+def _generate_nkparam(page: str = "srp") -> str:
+    """Create the request token required by Naukri's current search API.
+
+    Naukri does not publish this as a public API. The token implementation is
+    maintained by python-jobspy, which is already a project dependency and is
+    also the implementation used by its Naukri scraper.
+    """
+    try:
+        from jobspy.naukri.util import generate_nkparam
+    except ImportError as exc:  # pragma: no cover - guarded by requirements.txt
+        raise RuntimeError(
+            "The installed python-jobspy is too old for Naukri v3 support. "
+            "Upgrade dependencies with: pip install -r requirements.txt"
+        ) from exc
+    return generate_nkparam(page)
+
+
+def _naukri_location(item: dict) -> str:
+    placeholders = item.get("placeholders") or []
+    for placeholder in placeholders:
+        if not isinstance(placeholder, dict):
+            continue
+        if safe_str(placeholder.get("type")).lower() == "location":
+            return safe_str(placeholder.get("label"))
+    return safe_str(item.get("cityfield") or item.get("location") or item.get("jobLocation"))
+
+
+def _naukri_posted_date(item: dict):
+    created = item.get("createdDate")
+    if isinstance(created, (int, float)):
+        # v3 returns Unix milliseconds; accepting seconds keeps this parser
+        # compatible with older cached/test payloads too.
+        timestamp = created / 1000 if created > 10_000_000_000 else created
+        try:
+            return datetime.fromtimestamp(timestamp, tz=IST)
+        except (OverflowError, OSError, ValueError):
+            pass
+
+    footer = safe_str(item.get("footerPlaceholderLabel") or item.get("addDate"))
+    if footer:
+        return parse_relative_posted(footer)
+    return None
+
+
+def _naukri_experience(item: dict):
+    raw = safe_str(item.get("minimumExperience") or item.get("minExp"))
+    if not raw:
+        raw = safe_str(item.get("experienceText"))
+    match = re.search(r"\d+(?:\.\d+)?", raw)
+    return int(float(match.group(0))) if match else None
+
+
 def _parse_naukri_list_item(item: dict) -> JobRecord | None:
     title = safe_str(item.get("post") or item.get("title") or item.get("jobTitle"))
     company = safe_str(item.get("companyName") or item.get("company"))
-    location = safe_str(item.get("cityfield") or item.get("CONTADD1") or item.get("location"))
+    location = _naukri_location(item)
     link = safe_str(item.get("urlStr") or item.get("jdURL") or item.get("jobUrl"))
     if link and not link.startswith("http"):
         link = "https://www.naukri.com" + link
 
     salary = ""
-    min_sal = item.get("minSal")
-    max_sal = item.get("maxSal")
-    if min_sal or max_sal:
-        salary = f"{min_sal or 0}-{max_sal or 0} LPA"
+    salary_detail = item.get("salaryDetail") or {}
+    if isinstance(salary_detail, dict) and not salary_detail.get("hideSalary"):
+        min_sal = salary_detail.get("minimumSalary")
+        max_sal = salary_detail.get("maximumSalary")
+        if min_sal or max_sal:
+            salary = f"{min_sal or 0}-{max_sal or 0} {safe_str(salary_detail.get('currency'))}".strip()
+    else:
+        min_sal = item.get("minSal")
+        max_sal = item.get("maxSal")
+        if min_sal or max_sal:
+            salary = f"{min_sal or 0}-{max_sal or 0} LPA"
 
-    description = safe_str(item.get("jobDesc") or item.get("tupleDesc") or item.get("keywords"))
-    footer = safe_str(item.get("addDate") or item.get("footer") or item.get("createdDate"))
-
-    posted = None
-    if footer:
-        try:
-            posted = datetime.strptime(footer.split(".")[0], "%Y-%m-%d %H:%M:%S")
-        except ValueError:
-            posted = parse_relative_posted(footer)
+    description = safe_str(
+        item.get("jobDescription")
+        or item.get("jobDesc")
+        or item.get("tupleDesc")
+        or item.get("keywords")
+        or item.get("tagsAndSkills")
+    )
 
     job = card_to_job(title, company, location, link, description, salary, source="Naukri")
     if job:
-        job.posted_date = posted
-        min_exp = item.get("minExp")
-        try:
-            job.required_experience_years = int(min_exp) if min_exp is not None else None
-        except (TypeError, ValueError):
-            pass
+        job.posted_date = _naukri_posted_date(item)
+        job.required_experience_years = _naukri_experience(item)
     return job
 
 
 def _parse_naukri_api_payload(data: dict) -> list[JobRecord]:
     jobs: list[JobRecord] = []
-    listings = data.get("list") or data.get("jobDetails") or data.get("jobs") or []
+    listings = data.get("jobDetails") or data.get("list") or data.get("jobs") or []
     if isinstance(data.get("data"), dict):
-        listings = listings or data["data"].get("list") or data["data"].get("jobDetails") or []
+        listings = (
+            listings
+            or data["data"].get("jobDetails")
+            or data["data"].get("list")
+            or data["data"].get("jobs")
+            or []
+        )
     for item in listings:
         if isinstance(item, dict):
             job = _parse_naukri_list_item(item)
@@ -107,21 +166,58 @@ def _scrape_naukri_api(combos: list[tuple[str, str]]) -> list[JobRecord]:
         print(f"[DEBUG naukri_warmup] failed: {exc}")
 
     for role, location in combos:
-        url = NAUKRI_V2_API.format(keyword=quote_plus(role), location=quote_plus(location))
-        try:
-            polite_delay()
-            resp = session.get(url, headers=_request_headers(session, NAUKRI_API_HEADERS), timeout=30)
-            debug_response(f"naukri_{role}_{location}", resp)
-            if resp.status_code != 200:
-                continue
-            for job in _parse_naukri_api_payload(resp.json()):
-                key = job.apply_link or f"{job.company}_{job.title}"
-                if key in seen:
-                    continue
-                seen.add(key)
-                jobs.append(job)
-        except Exception as exc:  # noqa: BLE001
-            print(f"[DEBUG naukri_{role}_{location}] error: {exc}")
+        page = 1
+        total_pages = 1
+        seen_pages: set[tuple[str, ...]] = set()
+        while page <= total_pages:
+            params = {
+                "noOfResults": NAUKRI_RESULTS_PER_PAGE,
+                "urlType": "search_by_keyword",
+                "searchType": "adv",
+                "keyword": role,
+                "location": location,
+                "pageNo": page,
+                "jobAge": max(1, ceil(config.HOURS_LOOKBACK / 24)),
+                "sort": "f",
+            }
+            try:
+                polite_delay()
+                headers = _request_headers(session, NAUKRI_API_HEADERS, json_accept=True)
+                headers["nkparam"] = _generate_nkparam("srp")
+                resp = session.get(NAUKRI_V3_API, params=params, headers=headers, timeout=30)
+                debug_response(f"naukri_{role}_{location}_page_{page}", resp)
+                if resp.status_code != 200:
+                    print(
+                        f"[Naukri] API page {page} for {role}/{location} returned "
+                        f"HTTP {resp.status_code}; stopping this query."
+                    )
+                    break
+
+                payload = resp.json()
+                page_jobs = _parse_naukri_api_payload(payload)
+                page_keys = tuple(
+                    job.apply_link or f"{job.company}_{job.title}" for job in page_jobs
+                )
+                if not page_jobs or page_keys in seen_pages:
+                    break
+                seen_pages.add(page_keys)
+
+                total_jobs = int(payload.get("noOfJobs") or 0)
+                total_pages = max(1, ceil(total_jobs / NAUKRI_RESULTS_PER_PAGE))
+                for job in page_jobs:
+                    key = job.apply_link or f"{job.company}_{job.title}"
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    jobs.append(job)
+                print(
+                    f"[Naukri] {role}/{location}: page {page}/{total_pages}, "
+                    f"{len(page_jobs)} jobs"
+                )
+                page += 1
+            except Exception as exc:  # noqa: BLE001
+                print(f"[DEBUG naukri_{role}_{location}_page_{page}] error: {exc}")
+                break
 
     return jobs
 
