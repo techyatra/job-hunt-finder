@@ -179,6 +179,14 @@ def main() -> int:
         existing_path=history_path,
     )
     logger.log(f"Excel updated: {saved_output_path}")
+    if saved_output_path != config.OUTPUT_FILE:
+        if excel_writer.update_open_wps_workbook(saved_output_path, config.OUTPUT_FILE):
+            logger.log("Open WPS workbook updated live from the pending workbook")
+        else:
+            logger.log(
+                "WPS workbook could not be updated live; pending workbook retained "
+                "until WPS is closed or unsaved edits are saved"
+            )
     if config.GOOGLE_SHEETS_ENABLED:
         try:
             google_sheets.sync_google_sheet(saved_output_path)

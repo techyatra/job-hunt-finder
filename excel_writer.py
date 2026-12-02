@@ -15,6 +15,7 @@ replacing the sheet.
 
 from __future__ import annotations
 
+import subprocess
 from datetime import datetime
 from pathlib import Path
 
@@ -44,6 +45,50 @@ def latest_pending_output(output_path: str | Path) -> Path | None:
     if output.exists() and candidates[0].stat().st_mtime <= output.stat().st_mtime:
         return None
     return candidates[0]
+
+
+def update_open_wps_workbook(pending_path: str | Path, output_path: str | Path) -> bool:
+    """Refresh an already-open WPS workbook from a completed pending workbook.
+
+    WPS holds a Windows file lock, so openpyxl cannot overwrite the file on
+    disk.  The PowerShell helper uses WPS's KET.Application COM interface to
+    replace the open workbook's tabs in-place.  It refuses to touch a workbook
+    with unsaved manual edits.
+    """
+    helper = config.REPO_ROOT / "automation" / "update_open_wps.ps1"
+    if not helper.exists():
+        print(f"[excel_writer] WPS live-update helper is missing: {helper}")
+        return False
+
+    command = [
+        "powershell.exe",
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        str(helper),
+        "-TargetPath",
+        str(output_path),
+        "-PendingPath",
+        str(pending_path),
+    ]
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=str(config.REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"[excel_writer] WPS live update could not run: {exc}")
+        return False
+
+    output = "\n".join(part for part in (completed.stdout, completed.stderr) if part).strip()
+    if output:
+        print(output)
+    return completed.returncode == 0
 
 
 def _read_existing_rows(ws: Worksheet) -> dict[str, dict]:
