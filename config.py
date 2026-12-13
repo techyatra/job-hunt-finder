@@ -50,8 +50,21 @@ MAX_TRACKED_AGE_DAYS = 30
 # it's filtered out (keeps obviously-senior roles out, but isn't too strict).
 EXPERIENCE_TOLERANCE_YEARS = 2
 
+# A candidate at or below this many years of experience is treated as a
+# fresher/junior search — "2-5 years required" or a "Senior ..." title should
+# be excluded outright for them, not just "way more experience than usual".
+FRESHER_EXPERIENCE_THRESHOLD_YEARS = 1
+FRESHER_EXPERIENCE_TOLERANCE_YEARS = 1
+
 # Cap on role x location search combinations per source, to keep run time sane.
 MAX_SEARCH_COMBOS_PER_SOURCE = 6
+
+# Naukri pages through all matching results for a query; without a cap, a
+# broad single-word search term (e.g. just "Java") can return hundreds of
+# pages per location and make a run take hours. This caps it per (term,
+# location) combo — the jobs most likely to be relevant are on the first
+# few pages anyway (Naukri sorts by freshness/relevance).
+MAX_NAUKRI_PAGES_PER_QUERY = 3
 
 MAX_RETRIES = 3
 RETRY_DELAY_SECONDS = 5

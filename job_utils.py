@@ -130,7 +130,9 @@ def parse_relative_posted(text: str) -> Optional[datetime]:
         days = int(m.group(1)) * 7 if m else 7
         return now - timedelta(days=days)
     if "month" in t:
-        return now - timedelta(days=30)
+        m = re.search(r"(\d+)", t)
+        months = int(m.group(1)) if m else 1
+        return now - timedelta(days=30 * months)
 
     for fmt in ("%d-%m-%Y", "%Y-%m-%d", "%d %b %Y", "%b %d, %Y"):
         try:
@@ -177,19 +179,50 @@ def _role_core_words(role: str) -> set[str]:
     return core or words  # an all-generic role (rare) falls back to requiring every word
 
 
-def role_matches(text: str, profile: Profile) -> bool:
+def role_matches(text: str, profile: Profile, title: str = "") -> bool:
     """
     True if the job's core domain words overlap with at least one of the
     candidate's role phrases — e.g. role "Senior Angular Developer" matches a
     listing titled "Frontend Developer (Angular)" because both reduce to the
     same core word "angular", even though neither phrase appears verbatim.
+
+    When `title` is given separately, a match there is trusted outright; a
+    match found only elsewhere in `text` (company/description/notes) is only
+    trusted if at least one of the candidate's skills also shows up — a role
+    whose core reduces to a single common word (e.g. "Java Developer" ->
+    {"java"}) would otherwise match almost any posting that happens to
+    mention that word in passing, even an unrelated ".NET" role whose
+    description lists Java among "other technologies used here".
     """
+    if title:
+        title_words = _words(title)
+        for role in profile.roles:
+            core = _role_core_words(role)
+            if core and core.issubset(title_words):
+                return True
+        text_words = _words(text)
+        for role in profile.roles:
+            core = _role_core_words(role)
+            if core and core.issubset(text_words) and extract_skills_matched(text, profile):
+                return True
+        return False
+
     text_words = _words(text)
     for role in profile.roles:
         core = _role_core_words(role)
         if core and core.issubset(text_words):
             return True
     return False
+
+
+_SENIOR_TITLE_MARKERS = {
+    "senior", "sr", "lead", "principal", "staff", "architect",
+    "director", "head", "vp", "manager",
+}
+
+
+def title_signals_senior(title: str) -> bool:
+    return bool(_words(title) & _SENIOR_TITLE_MARKERS)
 
 
 def location_matches(job: JobRecord, profile: Profile) -> bool:
@@ -204,13 +237,23 @@ def location_matches(job: JobRecord, profile: Profile) -> bool:
 
 
 def exceeds_experience_budget(job: JobRecord, profile: Profile) -> bool:
+    is_fresher_profile = profile.experience_years <= config.FRESHER_EXPERIENCE_THRESHOLD_YEARS
+
+    # A title like ".NET Senior Software Engineer" is a hard no for a fresher
+    # even if we can't parse an explicit years-required number out of the
+    # description — many such postings rely on the title alone to signal it.
+    if is_fresher_profile and title_signals_senior(job.title):
+        return True
+
     required = job.required_experience_years
     if required is None:
         required = _parse_required_experience_years(job.combined_text())
         job.required_experience_years = required
     if required is None:
         return False
-    return required > profile.experience_years + config.EXPERIENCE_TOLERANCE_YEARS
+
+    tolerance = config.FRESHER_EXPERIENCE_TOLERANCE_YEARS if is_fresher_profile else config.EXPERIENCE_TOLERANCE_YEARS
+    return required > profile.experience_years + tolerance
 
 
 def compute_match_score(job: JobRecord, profile: Profile) -> int:
@@ -223,7 +266,7 @@ def compute_match_score(job: JobRecord, profile: Profile) -> int:
     score = 0
     if profile.skills:
         score += int(40 * min(len(matched_skills) / max(len(profile.skills) * 0.4, 1), 1))
-    if role_matches(text, profile):
+    if role_matches(text, profile, title=job.title):
         score += 25
     if location_matches(job, profile):
         score += 20
@@ -261,7 +304,7 @@ def passes_filters(job: JobRecord, profile: Profile) -> bool:
 
     text = job.combined_text()
 
-    if not role_matches(text, profile):
+    if not role_matches(text, profile, title=job.title):
         return False
     if not location_matches(job, profile):
         return False
@@ -272,9 +315,12 @@ def passes_filters(job: JobRecord, profile: Profile) -> bool:
     return True
 
 
+_NON_GEOGRAPHIC_LOCATION_TERMS = ("remote", "work from home", "wfh", "hybrid")
+
+
 def build_search_combos(profile: Profile, max_combos: int = config.MAX_SEARCH_COMBOS_PER_SOURCE) -> list[tuple[str, str]]:
     """(role, location) pairs to query a portal with, capped to keep run time reasonable."""
-    locations = [loc for loc in profile.locations if loc.strip().lower() not in ("remote", "work from home", "wfh")]
+    locations = [loc for loc in profile.locations if loc.strip().lower() not in _NON_GEOGRAPHIC_LOCATION_TERMS]
     locations = locations or [""]
     combos = [(role, loc) for role in profile.roles for loc in locations]
     return combos[:max_combos] if max_combos else combos
@@ -307,7 +353,7 @@ def build_short_search_combos(
 ) -> list[tuple[str, str]]:
     """Like build_search_combos, but using primary_search_terms() instead of
     the full role phrases — for slug/keyword-based portal searches."""
-    locations = [loc for loc in profile.locations if loc.strip().lower() not in ("remote", "work from home", "wfh")]
+    locations = [loc for loc in profile.locations if loc.strip().lower() not in _NON_GEOGRAPHIC_LOCATION_TERMS]
     locations = locations or [""]
     terms = primary_search_terms(profile, max_terms=max(1, max_combos // max(len(locations), 1)))
     combos = [(term, loc) for term in terms for loc in locations]
@@ -372,12 +418,18 @@ class RunLogger:
         stamp = now_ist().strftime("%Y-%m-%d_%H%M%S")
         self.path = config.LOGS_DIR / f"run_log_{stamp}.txt"
         self.lines: list[str] = []
+        self.path.touch()
 
     def log(self, message: str) -> None:
         stamp = now_ist().strftime("%d-%m-%Y %H:%M:%S IST")
         line = f"[{stamp}] {message}"
         print(line)
         self.lines.append(line)
+        # Written immediately, not just buffered, so a run killed partway
+        # through (closed laptop, Ctrl+C) still leaves a usable log instead
+        # of losing everything that was only ever in memory.
+        with self.path.open("a", encoding="utf-8") as log_file:
+            log_file.write(line + "\n")
 
     def save(self) -> None:
         self.path.write_text("\n".join(self.lines) + "\n", encoding="utf-8")

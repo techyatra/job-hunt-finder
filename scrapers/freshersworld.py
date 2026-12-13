@@ -22,24 +22,31 @@ def _parse_freshersworld(html: str, role_hint: str) -> list[JobRecord]:
     soup = soup_from_html(html)
     seen = set()
 
-    for a in soup.select("a[href*='/jobs/']"):
-        link = a.get("href", "")
-        if not link or "jobsearch" in link:
+    # The page has a large category-navigation menu under /jobs/category/...
+    # alongside the actual listing cards; scanning every /jobs/ link (the old
+    # approach) picked up that menu as if it were job postings. Listing cards
+    # carry a job_display_url attribute and the real detail URL always ends
+    # in a numeric job id.
+    for card in soup.select(".job-container[job_display_url], .job-container"):
+        link = card.get("job_display_url", "")
+        if not link:
+            link_el = card.select_one("a[href*='/jobs/']")
+            link = link_el.get("href", "") if link_el else ""
+        if not link or not re.search(r"/jobs/[^/?#]+-\d+/?$", link, re.IGNORECASE):
             continue
         if link.startswith("/"):
             link = "https://www.freshersworld.com" + link
         if link in seen:
             continue
 
-        title = text(a)
+        title_el = card.select_one(".seo_title, .wrap-title")
+        title = re.sub(r"\s+(?:Less|More)\s*$", "", text(title_el), flags=re.IGNORECASE)
         if title.lower() in SKIP_TITLES or len(title) < 4:
             title = _title_from_link(link)
 
-        parent = a.find_parent(["div", "li", "article", "tr"])
-        card_text = text(parent) if parent else title
-
-        company_el = parent.select_one(".company-name, .company, .employer, .comp-name") if parent else None
-        loc_el = parent.select_one(".location, .loc, .job-location") if parent else None
+        card_text = text(card)
+        company_el = card.select_one(".company-name, .company, .employer, .comp-name")
+        loc_el = card.select_one(".location, .loc, .job-location")
         company = text(company_el) or "Unknown"
         if company.lower().startswith("a client of"):
             company = "Via Freshersworld"
