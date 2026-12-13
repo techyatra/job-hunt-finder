@@ -98,11 +98,39 @@ cd job-hunt-finder
 You should now be inside the `job-hunt-finder` folder — everything below
 assumes your terminal is in this folder.
 
-### Step 4 — Create a virtual environment (recommended)
+### Step 4 — Run the setup script (recommended — does Steps 4a/4b for you)
+
+This one script creates the virtual environment, installs every package,
+and downloads the browser Naukri's fallback needs — the slow, fiddly part
+of setup — in one go.
+
+- **Windows:** double-click `setup.bat` in the `job-hunt-finder` folder (in
+  File Explorer), or run it from Command Prompt:
+  ```bash
+  setup.bat
+  ```
+- **macOS/Linux:**
+  ```bash
+  ./setup.sh
+  ```
+
+It prints what it's doing at each step. If Python wasn't found, it tries to
+install it for you automatically (via `winget` on Windows, `brew` on macOS,
+`apt` on Linux) and tells you to close the window and run the script again
+afterward — Windows needs a fresh terminal for the newly-installed `python`
+command to be recognized. If none of those package managers are available,
+it tells you to install Python manually (same as Step 1 above) and try again.
+
+Once it finishes, skip to Step 6 below.
+
+<details>
+<summary>Manual setup (only if the script doesn't work for you)</summary>
+
+#### Step 4a — Create a virtual environment
 
 A virtual environment keeps this project's Python packages separate from
 everything else on your computer, so they can't conflict with other
-projects. It's optional but strongly recommended.
+projects.
 
 ```bash
 python3 -m venv .venv
@@ -116,12 +144,10 @@ work on this project):
 - **macOS/Linux:** `source .venv/bin/activate`
 
 Your terminal prompt should now show `(.venv)` at the start of the line.
-If you skip this step, everything still works — the packages just install
-to your system Python instead of an isolated one.
 
-### Step 5 — Install the required packages
+#### Step 4b — Install the required packages
 
-With your virtual environment activated (or not, if you skipped Step 4):
+With your virtual environment activated:
 
 ```bash
 pip install -r requirements.txt
@@ -138,19 +164,24 @@ Chromium browser (used as Naukri's last-resort fallback — Naukri actively
 blocks plain scraping requests, so a real rendered browser session gets
 past that far more reliably).
 
-If you hit a permissions error, do **not** use `sudo pip install` — activate
-the virtual environment from Step 4 first, then re-run the command.
+If you hit a permissions error, do **not** use `sudo pip install` — make
+sure the virtual environment above is activated, then re-run the command.
+
+</details>
+
+### Step 5 — (covered by Step 4 above)
 
 ### Step 6 — You're set up
 
 Continue to [Using the tool](#using-the-tool) below.
 
 Every time you come back to use the tool later, you only need to:
-```bash
-cd job-hunt-finder
-source .venv/bin/activate   # or the Windows equivalent from Step 4
-python run.py
-```
+
+- **Windows:** double-click `run.bat`
+- **macOS/Linux:** `./run.sh`
+
+(or manually: activate the virtual environment, then `python run.py`, same
+as before.)
 
 ---
 
@@ -210,9 +241,9 @@ priority over what the resume parser detects.
 
 ### 3. Run it
 
-```bash
-python run.py
-```
+- **Windows:** double-click `run.bat`, or run it from Command Prompt
+- **macOS/Linux:** `./run.sh`
+- Or manually, with the virtual environment activated: `python run.py`
 
 You'll see progress printed to the terminal as each source is searched
 (this can take a few minutes — it's making real web requests, with polite
@@ -346,7 +377,9 @@ easier to read.
 | `cd job-hunt-finder` says the path/system cannot find it | `git clone` either wasn't run, or failed/was incomplete (see the row above) — the folder was never created. Re-run Step 3 from the start. |
 | `python3: command not found` (or `python`) | Python isn't installed or isn't on your PATH — redo Step 1, and on Windows make sure "Add Python to PATH" was checked. |
 | `pip: command not found` | Try `pip3` instead, or `python3 -m pip install -r requirements.txt`. |
-| `ModuleNotFoundError: No module named 'X'` | You ran `python run.py` without activating the virtual environment, or without running Step 5. Activate it (Step 4) and re-run Step 5. |
+| `ModuleNotFoundError: No module named 'X'` | You ran `python run.py` directly instead of `run.bat`/`run.sh`, without activating the virtual environment first, or setup didn't fully complete. Run `setup.bat`/`./setup.sh` again, or activate the virtual environment manually (Step 4a) and re-run Step 4b. |
+| `setup.bat`/`run.bat` window flashes and closes immediately | Something failed before the `pause` at the end could run — this usually means Command Prompt itself isn't finding the file. Make sure you're double-clicking it from *inside* the `job-hunt-finder` folder, not a shortcut to it. |
+| `playwright install chromium` fails during setup | Needs internet access to download the browser — check your connection and re-run `setup.bat`/`./setup.sh` (it's safe to run again; it skips steps already done). |
 | `ERROR: Could not open requirements file: ... requirements.txt` | Your terminal isn't inside the `job-hunt-finder` folder — either `cd job-hunt-finder` failed (see above) or you opened a new terminal and didn't `cd` back into it. Run `cd job-hunt-finder` and try again. |
 | `FileNotFoundError: ... search_profile.txt` | You haven't done Step 2 ("Tell it what you're looking for") — copy the example file and fill it in. |
 | `[profile] No resume found in input/ and no 'skills:' line set` | Either add `input/resume.pdf`/`.docx` (named exactly that), or fill in `skills:` by hand in `search_profile.txt`. |
