@@ -374,6 +374,15 @@ def passes_recency(job: JobRecord, max_age_hours: int) -> bool:
     return age_hours <= max_age_hours
 
 
+def detect_spam_signals(job: JobRecord) -> str:
+    """Flag common spammy/fake-posting phrases for you to double check —
+    never used to filter anything out automatically, since it's a
+    heuristic and can misfire on a legitimate listing."""
+    text_lower = job.combined_text().lower()
+    found = [phrase for phrase in config.SPAM_SIGNAL_PHRASES if phrase in text_lower]
+    return ", ".join(found)
+
+
 def job_to_row(job: JobRecord) -> dict:
     """JobRecord -> a plain dict keyed by config.SHEET_COLUMNS, ready for
     excel_writer to merge with history. Date Added / Applied? are filled in
@@ -389,6 +398,7 @@ def job_to_row(job: JobRecord) -> dict:
         "Skills Matched": job.skills_matched,
         "Match %": job.match_pct,
         "Source": job.source,
+        "Caution Flags": detect_spam_signals(job),
         "Notes": job.notes,
     }
 

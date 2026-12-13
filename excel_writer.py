@@ -29,6 +29,7 @@ _LINK_COL = config.SHEET_COLUMNS.index("Apply Link") + 1
 _MATCH_COL_NAME = "Match %"
 _DATE_ADDED_COL_NAME = "Date Added"
 _APPLIED_COL_NAME = "Applied?"
+_NOT_INTERESTED_COL_NAME = "Not Interested?"
 
 
 def _read_existing_rows(ws: Worksheet) -> dict[str, dict]:
@@ -47,12 +48,17 @@ def _read_existing_rows(ws: Worksheet) -> dict[str, dict]:
             continue
         record.setdefault(_DATE_ADDED_COL_NAME, "")
         record.setdefault(_APPLIED_COL_NAME, "")
+        record.setdefault(_NOT_INTERESTED_COL_NAME, "")
         rows[dedup_key(company, title)] = record
     return rows
 
 
 def _is_applied(record: dict) -> bool:
     return str(record.get(_APPLIED_COL_NAME) or "").strip().lower() in ("y", "yes", "applied")
+
+
+def _is_not_interested(record: dict) -> bool:
+    return str(record.get(_NOT_INTERESTED_COL_NAME) or "").strip().lower() in ("y", "yes")
 
 
 def _parse_date_added(value) -> datetime | None:
@@ -85,9 +91,11 @@ def merge_sheet_rows(existing: dict[str, dict], fresh_rows: list[dict]) -> list[
         if prev:
             row[_DATE_ADDED_COL_NAME] = prev.get(_DATE_ADDED_COL_NAME) or today
             row[_APPLIED_COL_NAME] = prev.get(_APPLIED_COL_NAME) or ""
+            row[_NOT_INTERESTED_COL_NAME] = prev.get(_NOT_INTERESTED_COL_NAME) or ""
         else:
             row[_DATE_ADDED_COL_NAME] = today
             row[_APPLIED_COL_NAME] = ""
+            row[_NOT_INTERESTED_COL_NAME] = ""
         merged[key] = row
 
     fresh_keys = {dedup_key(str(r["Company"]), str(r["Job Title"])) for r in fresh_rows}
@@ -116,7 +124,7 @@ def _write_sheet(ws: Worksheet, rows: list[dict]) -> None:
             cell.hyperlink = str(link)
             cell.style = "Hyperlink"
 
-    widths = [38, 24, 20, 16, 16, 14, 45, 35, 10, 14, 10, 30]
+    widths = [38, 24, 20, 16, 16, 14, 45, 35, 10, 14, 10, 14, 30, 30]
     for idx, width in enumerate(widths[: len(config.SHEET_COLUMNS)], start=1):
         ws.column_dimensions[ws.cell(1, idx).column_letter].width = width
 
@@ -167,7 +175,12 @@ def write_results(
     all_ws = wb.create_sheet(config.ALL_JOBS_SHEET)
     _write_sheet(all_ws, list(all_rows.values()))
 
-    top_rows = [r for r in all_rows.values() if isinstance(r.get(_MATCH_COL_NAME), (int, float)) and r[_MATCH_COL_NAME] >= config.TOP_MATCHES_MIN_SCORE]
+    top_rows = [
+        r for r in all_rows.values()
+        if isinstance(r.get(_MATCH_COL_NAME), (int, float))
+        and r[_MATCH_COL_NAME] >= config.TOP_MATCHES_MIN_SCORE
+        and not _is_not_interested(r)
+    ]
     top_rows = sorted(top_rows, key=lambda r: r[_MATCH_COL_NAME], reverse=True)[: config.TOP_MATCHES_SIZE]
     top_ws = wb.create_sheet(config.TOP_MATCHES_SHEET)
     _write_sheet(top_ws, top_rows)

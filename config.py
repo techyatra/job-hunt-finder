@@ -134,7 +134,32 @@ SHEET_COLUMNS = [
     "Match %",
     "Source",
     "Applied?",
+    "Not Interested?",
+    "Caution Flags",
     "Notes",
+]
+
+# Phrases in a job's title/description that commonly indicate a spammy or
+# fake posting — flagged for you to double-check, never auto-filtered out,
+# since this is a heuristic and can misfire.
+SPAM_SIGNAL_PHRASES = [
+    "registration fee",
+    "processing fee",
+    "security deposit",
+    "refundable deposit",
+    "pay to apply",
+    "nominal fee",
+    "training fee",
+    "no interview",
+    "instant offer",
+    "offer letter without interview",
+    "whatsapp only",
+    "telegram only",
+    "contact on whatsapp",
+    "reputed mnc",
+    "reputed company",
+    "leading company",
+    "top mnc",
 ]
 
 # Run_Summary is an append-only log (one block of rows per run), not overwritten.
