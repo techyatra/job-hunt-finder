@@ -237,12 +237,14 @@ Each job row has:
 
 - **Date Added** — the date *you* first found this job (set once, never changes on later runs, even if the posting's own "Posted Date" is older).
 - **Applied?** — blank by default. Type `Y` in this cell once you've applied. **This is preserved forever** — re-running the tool never clears it or removes that row's "applied" status, even if that portal stops listing the job.
+- **Not Interested?** — blank by default. Type `Y` to hide a job from the **Top_Matches** sheet without deleting it — it stays visible in its source sheet and in All_Jobs, just out of the ranked view. Also preserved forever, same as Applied?.
+- **Caution Flags** — automatically flags common spammy-posting phrases (a registration/processing fee, "no interview needed", WhatsApp/Telegram-only contact, a vague "reputed MNC" company name, etc.) so you can double-check before applying. This is a heuristic, not a verdict — it never filters a job out, it just flags it.
 - **Match %** — combines: how many of your skills appear in the job description, whether the role title matches what you searched for, whether the location matches, and how closely the job's stated experience requirement fits your own.
 
 A job already in your file that gets found again on a later run has its
-*other* fields (Posted Date, Apply Link, Match %, Skills Matched) refreshed
-to the latest values — only Date Added and Applied? are protected from being
-overwritten.
+*other* fields (Posted Date, Apply Link, Match %, Skills Matched, Caution
+Flags) refreshed to the latest values — only Date Added, Applied? and Not
+Interested? are protected from being overwritten.
 
 **How long do jobs stay in the file?** A job you haven't marked Applied gets
 dropped automatically once its Date Added is more than `MAX_TRACKED_AGE_DAYS`
@@ -293,12 +295,30 @@ SOURCES_TO_RUN = {
     "freshersworld": True,
     "remotive": True,     # remote jobs, any country
     "themuse": True,      # remote/entry-level-friendly jobs
+    "internshala": True,
+    "wellfound": True,
+    "workindia": True,
+    "apna": True,
+    "unstop": True,
+    "hirect": True,
 }
 ```
 
-The Indian portal scrapers (Naukri, Instahyre, Cutshort, Foundit, Shine,
-Freshersworld) are most useful if you're job-hunting in India; turn them off
-if you're not. `jobspy`, `remotive` and `themuse` work for any country.
+All of these are India-focused except `jobspy`, `remotive` and `themuse`,
+which work for any country.
+
+**Confidence levels differ a lot between sources.** Naukri, Instahyre,
+Cutshort, Foundit, Shine, Freshersworld and jobspy have each been fixed
+against a real reported failure and are reasonably solid. Internshala,
+Wellfound, WorkIndia, Apna, Unstop and Hirect are newer additions, built
+from each site's known general structure but **not verified against the
+live sites** — some of these platforms (Wellfound, WorkIndia, Apna, Hirect
+in particular) are known to be app-first or aggressively bot-protected, so
+a source consistently returning 0 jobs may mean the site just isn't a good
+scraping target, not that something is broken. Check each
+`scrapers/<name>.py` module's docstring for its specific confidence note,
+and turn off any source here that's reliably useless for you to save on
+run time.
 
 **Google Jobs and Glassdoor** are supported by the underlying `jobspy`
 package but off by default — in practice they tend to return fewer/staler
