@@ -95,7 +95,7 @@ SOURCES_TO_RUN = {
 # practice they return fewer/staler India results than LinkedIn+Indeed (per
 # python-jobspy's own known limitations). Add "google" and/or "glassdoor" here
 # to turn them on; no separate toggle needed, this list is the toggle.
-JOBSPY_SITES = ["linkedin", "indeed"]
+JOBSPY_SITES = ["linkedin", "indeed", "glassdoor"]
 JOBSPY_RESULTS_WANTED = 40
 JOBSPY_COUNTRY_INDEED = "India"
 
