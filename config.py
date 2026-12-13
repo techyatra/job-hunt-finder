@@ -89,6 +89,16 @@ SOURCES_TO_RUN = {
     "freshersworld": True,
     "remotive": True,        # remote-job API (global, filters on role keywords)
     "themuse": True,         # remote/global entry-level-friendly API
+    # Newer additions — unverified against the live sites (see each
+    # scrapers/<name>.py module docstring for confidence level). Turn any
+    # of these off here if it's consistently returning 0 for you and you'd
+    # rather skip the wasted request time.
+    "internshala": True,
+    "wellfound": True,
+    "workindia": True,
+    "apna": True,
+    "unstop": True,
+    "hirect": True,
 }
 
 # jobspy-specific. Google and Glassdoor are supported but off by default — in

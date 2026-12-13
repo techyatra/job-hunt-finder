@@ -111,12 +111,18 @@ def main() -> int:
 
     # --- Indian job portals ---
     from scrapers import (
+        scrape_apna,
         scrape_cutshort,
         scrape_foundit,
         scrape_freshersworld,
+        scrape_hirect,
         scrape_instahyre,
+        scrape_internshala,
         scrape_naukri,
         scrape_shine,
+        scrape_unstop,
+        scrape_wellfound,
+        scrape_workindia,
     )
 
     portal_map = {
@@ -126,6 +132,12 @@ def main() -> int:
         "foundit": ("Foundit", scrape_foundit),
         "shine": ("Shine", scrape_shine),
         "freshersworld": ("Freshersworld", scrape_freshersworld),
+        "internshala": ("Internshala", scrape_internshala),
+        "wellfound": ("Wellfound", scrape_wellfound),
+        "workindia": ("WorkIndia", scrape_workindia),
+        "apna": ("Apna", scrape_apna),
+        "unstop": ("Unstop", scrape_unstop),
+        "hirect": ("Hirect", scrape_hirect),
     }
     for key, (sheet_name, fn) in portal_map.items():
         if not config.SOURCES_TO_RUN.get(key):
