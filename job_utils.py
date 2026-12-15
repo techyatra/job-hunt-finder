@@ -201,9 +201,19 @@ def role_matches(text: str, profile: Profile, title: str = "") -> bool:
             if core and core.issubset(title_words):
                 return True
         text_words = _words(text)
+        matched_skills = extract_skills_matched(text, profile)
         for role in profile.roles:
             core = _role_core_words(role)
-            if core and core.issubset(text_words) and extract_skills_matched(text, profile):
+            if not core or not core.issubset(text_words):
+                continue
+            # Corroboration must be independent of the word that triggered
+            # the match itself — a skill like "Java" being both the role's
+            # core word AND the matched skill isn't two pieces of evidence,
+            # it's the same one counted twice (e.g. role "Java Developer"
+            # reduces to {"java"}; a posting that mentions "Java" once,
+            # anywhere, would otherwise "corroborate" itself).
+            independent_skills = [s for s in matched_skills if s.lower() not in core]
+            if independent_skills:
                 return True
         return False
 
