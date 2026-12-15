@@ -51,10 +51,23 @@ MAX_TRACKED_AGE_DAYS = 30
 EXPERIENCE_TOLERANCE_YEARS = 2
 
 # A candidate at or below this many years of experience is treated as a
-# fresher/junior search — "2-5 years required" or a "Senior ..." title should
-# be excluded outright for them, not just "way more experience than usual".
+# fresher/junior search — a "Senior ..." title is excluded outright for them
+# (see title_signals_senior in job_utils.py), regardless of whether an
+# explicit years-required number could be parsed out of the description.
 FRESHER_EXPERIENCE_THRESHOLD_YEARS = 1
-FRESHER_EXPERIENCE_TOLERANCE_YEARS = 1
+
+# NOTE: this used to be tighter (1) than EXPERIENCE_TOLERANCE_YEARS, on the
+# reasoning that a fresher shouldn't match a "2-5 years" posting. In practice
+# that caused real jobs to be wrongly rejected at scale (observed: Shine
+# 6/18 kept -> 0/18, LinkedIn 3/36 -> 0/60, Indeed 2/11 -> 0/3, after this
+# went into effect) — years-required numbers mined from free text are often
+# false positives (a company's "10+ years in the industry", a stray salary
+# figure, etc., not an actual requirement), and a tight fresher-specific
+# tolerance turns every one of those false positives into a wrongful
+# rejection. Kept equal to EXPERIENCE_TOLERANCE_YEARS until the text-mining
+# itself is more precise; title_signals_senior() is the more reliable
+# fresher-specific signal and still applies regardless of this value.
+FRESHER_EXPERIENCE_TOLERANCE_YEARS = EXPERIENCE_TOLERANCE_YEARS
 
 # Cap on role x location search combinations per source, to keep run time sane.
 MAX_SEARCH_COMBOS_PER_SOURCE = 6

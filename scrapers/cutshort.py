@@ -6,7 +6,7 @@ import re
 
 from job_utils import JobRecord, dedupe_jobs, primary_search_terms, retry
 from profile import Profile
-from scrapers.base import card_to_job, fetch_html, soup_from_html, text
+from scrapers.base import card_to_job, extract_by_patterns, fetch_html, soup_from_html, text
 
 # Cutshort's real listing pages are /job/<slug> (singular). The search page
 # also links to /jobs/... category/navigation pages, which the old generic
@@ -45,6 +45,12 @@ def _scrape_one_term(term: str) -> list[JobRecord]:
         job = card_to_job(text(title_el), text(company_el), text(loc_el), link, text(card), source="Cutshort")
         if job:
             jobs.append(job)
+
+    if not jobs:
+        # Structured selectors found nothing (page markup may have changed) —
+        # fall back to the generic link-pattern extractor, but still require
+        # the real /job/<slug> pattern so nav-menu links don't sneak back in.
+        jobs = [j for j in extract_by_patterns(html, "https://cutshort.io", "Cutshort") if _is_job_link(j.apply_link)]
 
     return jobs
 

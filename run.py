@@ -25,11 +25,12 @@ import profile as profile_module
 from job_utils import (
     JobRecord,
     RunLogger,
+    compute_match_score,
     dedupe_jobs,
     job_to_row,
     now_ist,
-    passes_filters,
     passes_recency,
+    rejection_reason,
 )
 from scrapers.jobspy_source import scrape_jobspy
 
@@ -97,7 +98,18 @@ def main() -> int:
 
     def keep(source_label: str, jobs: list[JobRecord]) -> None:
         raw_counts[source_label] = raw_counts.get(source_label, 0) + len(jobs)
-        survivors = [j for j in jobs if passes_filters(j, candidate) and passes_recency(j, lookback_hours)]
+        reasons: dict[str, int] = {}
+        survivors: list[JobRecord] = []
+        for j in jobs:
+            reason = rejection_reason(j, candidate)
+            if reason is None and not passes_recency(j, lookback_hours):
+                reason = "recency"
+            if reason is not None:
+                reasons[reason] = reasons.get(reason, 0) + 1
+                continue
+            j.match_pct = compute_match_score(j, candidate)
+            survivors.append(j)
+
         survivors = dedupe_jobs(survivors)
         existing = results_by_source.setdefault(source_label, [])
         existing_keys = {(j.company.lower(), j.title.lower()) for j in existing}
@@ -107,7 +119,11 @@ def main() -> int:
                 continue
             existing_keys.add(k)
             existing.append(job)
-        logger.log(f"  {source_label}: kept {len(survivors)}/{len(jobs)} after filtering")
+
+        reason_str = ", ".join(
+            f"{name}={count}" for name, count in sorted(reasons.items(), key=lambda kv: -kv[1])
+        ) or "none"
+        logger.log(f"  {source_label}: kept {len(survivors)}/{len(jobs)} after filtering (rejected: {reason_str})")
 
     # --- Indian job portals ---
     from scrapers import (

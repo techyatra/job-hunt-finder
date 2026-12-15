@@ -297,20 +297,32 @@ def compute_match_score(job: JobRecord, profile: Profile) -> int:
     return max(0, min(100, score))
 
 
-def passes_filters(job: JobRecord, profile: Profile) -> bool:
-    """Keep only jobs relevant to the candidate's roles/location/experience."""
+def rejection_reason(job: JobRecord, profile: Profile) -> Optional[str]:
+    """
+    None if the job passes every filter; otherwise a short tag naming which
+    one rejected it (short_title / role / location / experience) — lets
+    run.py report *why* a source's kept count is low instead of just the
+    opaque "kept X/Y" number, which otherwise gives no way to tell a real
+    bug from the filters correctly doing their job.
+    """
     if not job.title or len(job.title) < 3:
-        return False
+        return "short_title"
 
     text = job.combined_text()
 
     if not role_matches(text, profile, title=job.title):
-        return False
+        return "role"
     if not location_matches(job, profile):
-        return False
+        return "location"
     if exceeds_experience_budget(job, profile):
-        return False
+        return "experience"
+    return None
 
+
+def passes_filters(job: JobRecord, profile: Profile) -> bool:
+    """Keep only jobs relevant to the candidate's roles/location/experience."""
+    if rejection_reason(job, profile) is not None:
+        return False
     job.match_pct = compute_match_score(job, profile)
     return True
 
