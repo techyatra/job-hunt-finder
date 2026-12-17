@@ -211,3 +211,14 @@ def test_backups_are_made_and_pruned(out_file, monkeypatch):
         run(out_file, {"LinkedIn": [make_row(f"Job {i}", "Acme", f"https://acme.com/j/{i}")]})
     backups = list((out_file.parent / "backups").glob("Job_Matches-*.xlsx"))
     assert len(backups) == 2
+
+
+def test_different_jobs_sharing_one_fallback_link_stay_separate(out_file):
+    shared = "https://example-portal.com/listing/42"  # e.g. a scraper's fallback link
+    run(out_file, {"Hirect": [
+        make_row("Java Developer", "Acme", shared, source="Hirect"),
+        make_row("Python Developer", "Beta", shared, source="Hirect"),
+    ]})
+    assert len(sheet_rows(out_file, "Hirect")) == 2
+    run(out_file, {"Hirect": [make_row("Java Developer", "Acme", shared, source="Hirect")]})
+    assert len(sheet_rows(out_file, "Hirect")) == 2

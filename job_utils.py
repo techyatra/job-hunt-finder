@@ -11,7 +11,7 @@ from typing import Callable, Optional
 from zoneinfo import ZoneInfo
 
 import config
-from dedup import fingerprint, identity_keys, location_terms, unique_by_identity
+from dedup import fingerprint, identity_keys, location_terms, shared_links, unique_by_identity
 from profile import Profile
 
 IST = ZoneInfo(config.IST_TIMEZONE)
@@ -99,7 +99,10 @@ def dedupe_jobs(jobs: list[JobRecord]) -> list[JobRecord]:
     link (after stripping tracking parameters). Some sources return the same
     posting more than once (once per search location/term), and the same job
     often shows up on several portals."""
-    return unique_by_identity(jobs, job_identity_keys)
+    skip = shared_links((fingerprint(j.company, j.title, j.location), j.apply_link) for j in jobs)
+    return unique_by_identity(
+        jobs, lambda j: identity_keys(j.company, j.title, j.location, j.apply_link, skip)
+    )
 
 
 def format_salary(min_amount, max_amount, currency: str = "", suffix: str = "") -> str:

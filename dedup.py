@@ -213,24 +213,56 @@ def fingerprint(company: str, title: str, location: str = "") -> str:
     return f"?|{ttl}|{normalize_location(location)}"
 
 
-def identity_keys(company: str, title: str, location: str = "", link: str = "") -> list[str]:
+_LISTING_PAGE_PATTERN = re.compile(
+    r"(search|-jobs(-in-[^/]*)?$|/jobs?$|/jobs?/[^/]*-jobs[^/]*$|/(internships|careers|openings)$)"
+)
+
+
+def looks_like_listing_page(url: str) -> bool:
+    """True for a search/results page rather than one job's page. Several
+    scrapers fall back to the search page's URL when a card has no link of
+    its own, so such a URL says nothing about which job a row is."""
+    if not url:
+        return False
+    path = url.split("?", 1)[0].lower()
+    path = path.split("/", 1)[1] if "/" in path else ""
+    return path in ("", "/") or bool(_LISTING_PAGE_PATTERN.search("/" + path.strip("/")))
+
+
+def identity_keys(
+    company: str, title: str, location: str = "", link: str = "", skip_urls: frozenset = frozenset()
+) -> list[str]:
     keys = []
     fp = fingerprint(company, title, location)
     if fp:
         keys.append("fp:" + fp)
     url = canonical_url(link)
-    if url:
+    if url and url not in skip_urls and not looks_like_listing_page(url):
         keys.append("url:" + url)
     return keys
 
 
-def row_identity_keys(row: dict) -> list[str]:
+def row_identity_keys(row: dict, skip_urls: frozenset = frozenset()) -> list[str]:
     return identity_keys(
         str(row.get("Company") or ""),
         str(row.get("Job Title") or ""),
         str(row.get("Location") or ""),
         str(row.get("Apply Link") or ""),
+        skip_urls,
     )
+
+
+def shared_links(items: Iterable[tuple[str, str]]) -> frozenset:
+    """Canonical links used by more than one different job (by fingerprint)
+    in the same set of rows — e.g. a portal page whose cards all point to the
+    same URL. Such a link must not be used to call rows the same job.
+    items: (fingerprint, link) pairs."""
+    seen: dict[str, set[str]] = {}
+    for fp, link in items:
+        url = canonical_url(link)
+        if url and fp:
+            seen.setdefault(url, set()).add(fp)
+    return frozenset(url for url, fps in seen.items() if len(fps) > 1)
 
 
 class DedupIndex:

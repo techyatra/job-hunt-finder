@@ -89,3 +89,15 @@ def test_index_bridges_two_records_that_turn_out_to_be_one_job():
         index.add(r)
     assert len(index) == 1
     assert index.merged_count == 2
+
+
+def test_search_page_links_never_make_two_jobs_one():
+    from dedup import looks_like_listing_page
+
+    for url in ["https://www.shine.com/job-search/java-jobs-in-noida", "https://www.naukri.com/java-jobs-in-noida",
+                "https://internshala.com/jobs/java-jobs", "https://apna.co/jobs?search=java", "https://hirect.in/"]:
+        assert looks_like_listing_page(canonical_url(url)), url
+    for url in ["https://www.shine.com/jobs/java-backend-developer-ii/acme/12345",
+                "https://www.naukri.com/job-listings-java-developer-acme-noida-1-3-years-171224000123",
+                "https://linkedin.com/jobs/view/4499552232"]:
+        assert not looks_like_listing_page(canonical_url(url)), url

@@ -52,7 +52,7 @@ from openpyxl.styles import Font
 from openpyxl.worksheet.worksheet import Worksheet
 
 import config
-from dedup import DedupIndex, parse_sheet_date, row_identity_keys
+from dedup import DedupIndex, fingerprint, parse_sheet_date, row_identity_keys, shared_links
 from job_utils import IST, now_ist
 
 _LINK_COL_NAME = "Apply Link"
@@ -183,8 +183,19 @@ def merge_rows(a: dict, b: dict) -> dict:
     return merged
 
 
+# Links shared by different jobs in this run's data (set by write_results).
+_skip_urls: frozenset = frozenset()
+
+
 def _new_index() -> DedupIndex:
-    return DedupIndex(row_identity_keys, merge_rows)
+    return DedupIndex(lambda row: row_identity_keys(row, _skip_urls), merge_rows)
+
+
+def _row_fp_and_link(row: dict) -> tuple[str, str]:
+    return (
+        fingerprint(str(row.get("Company") or ""), str(row.get("Job Title") or ""), str(row.get("Location") or "")),
+        str(row.get(_LINK_COL_NAME) or ""),
+    )
 
 
 # --- reading -----------------------------------------------------------------
@@ -412,6 +423,19 @@ def write_results(
                 existing_by_source.setdefault(name, []).extend(rows)
 
     columns = list(config.SHEET_COLUMNS) + extra_columns
+
+    # A link shared by different jobs found at the same time (this run, or
+    # the same Date Added in the file) is a scraper's fallback/search-page
+    # link, not one job's page. The same link on a later day with an edited
+    # title is a repost, and does count as the same job.
+    global _skip_urls
+    skip: set[str] = set(shared_links(_row_fp_and_link(r) for rows in results_by_source.values() for r in rows))
+    by_day: dict[str, list[dict]] = {}
+    for r in [r for rows in existing_by_source.values() for r in rows] + derived_rows:
+        by_day.setdefault(_date_text(r.get(_DATE_ADDED_COL_NAME)), []).append(r)
+    for rows in by_day.values():
+        skip |= shared_links(_row_fp_and_link(r) for r in rows)
+    _skip_urls = frozenset(skip)
 
     # User marks from every sheet, so a "Y" typed in All_Jobs/Top_Matches
     # reaches the source sheets too (and survives the rewrite).

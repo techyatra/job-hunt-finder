@@ -56,4 +56,13 @@ def test_dedupe_jobs_uses_normalized_names_and_links():
         JobRecord(title="Java Developer", company="Beta", location="Noida"),
     ]
     out = dedupe_jobs(jobs)
-    assert [j.company for j in out] == ["Acme Pvt Ltd", "Beta"]
+    # The Spring Boot job shares Acme's link in the same batch, so that link is
+    # treated as a fallback link and doesn't make them one job.
+    assert [j.company for j in out] == ["Acme Pvt Ltd", "Other", "Beta"]
+
+
+def test_dedupe_jobs_ignores_a_link_shared_by_different_jobs():
+    shared = "https://portal.com/listing/1"
+    jobs = [JobRecord(title="Java Developer", company="A", location="Noida", apply_link=shared),
+            JobRecord(title="Go Developer", company="B", location="Noida", apply_link=shared)]
+    assert len(dedupe_jobs(jobs)) == 2
