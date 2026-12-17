@@ -260,14 +260,15 @@ already seen stay as they were, and nothing is ever silently overwritten.
 It has these sheets:
 
 - **Top_Matches** — the best-scoring jobs across every source. Start here.
-- **All_Jobs** — every matching job, deduplicated, ranked by Match %.
+- **All_Jobs** — every matching job, once each, ranked by Match %. A job listed on several portals is one row here, and its **Source** column names every portal it was found on.
 - One sheet per source it searched (LinkedIn, Naukri, Instahyre, …).
-- **Run_Summary** — an append-only log: every run adds a new block of rows (one per source) showing jobs found raw, genuinely new jobs added, and total now tracked. Old runs' rows are never deleted, so you can see history. Check this if a sheet looks empty.
+- **Run_Summary** — an append-only log: every run adds a new block of rows (one per source) showing jobs found raw, genuinely new jobs added, total now tracked, and a **Status**: `ok`, `empty` (the portal answered but gave nothing — usually it blocked the search or changed its page layout) or `failed` (an error; see `logs/`). Old runs' rows are never deleted, so you can see history. Check this if a sheet looks empty.
 
 Each job row has:
 
 - **Date Added** — the date *you* first found this job (set once, never changes on later runs, even if the posting's own "Posted Date" is older).
-- **Applied?** — blank by default. Type `Y` in this cell once you've applied. **This is preserved forever** — re-running the tool never clears it or removes that row's "applied" status, even if that portal stops listing the job.
+- **Last Seen** — the last run that found this job still listed. A job whose Last Seen stops moving has probably expired or been filled.
+- **Applied?** — blank by default. Type `Y` in this cell once you've applied (`Yes`, `Done`, `X` or ✓ work too). You can type it in **any** sheet — a source sheet, All_Jobs or Top_Matches — and the next run copies it to every sheet that job appears in. **This is preserved forever** — re-running the tool never clears it or removes that row's "applied" status, even if that portal stops listing the job.
 - **Not Interested?** — blank by default. Type `Y` to hide a job from the **Top_Matches** sheet without deleting it — it stays visible in its source sheet and in All_Jobs, just out of the ranked view. Also preserved forever, same as Applied?.
 - **Caution Flags** — automatically flags common spammy-posting phrases (a registration/processing fee, "no interview needed", WhatsApp/Telegram-only contact, a vague "reputed MNC" company name, etc.) so you can double-check before applying. This is a heuristic, not a verdict — it never filters a job out, it just flags it.
 - **Match %** — combines: how many of your skills appear in the job description, whether the role title matches what you searched for, whether the location matches, and how closely the job's stated experience requirement fits your own.
@@ -275,12 +276,37 @@ Each job row has:
 A job already in your file that gets found again on a later run has its
 *other* fields (Posted Date, Apply Link, Match %, Skills Matched, Caution
 Flags) refreshed to the latest values — only Date Added, Applied? and Not
-Interested? are protected from being overwritten.
+Interested? are protected from being overwritten. Columns you add yourself
+(say, "Interview Date") are kept too.
+
+**No duplicate rows.** Two rows count as the same job when either:
+
+- the company and title match once spelling noise is ignored — so
+  "Infosys Ltd" = "Infosys Limited", "Sr. Java Developer" = "Senior Java
+  Developer", and "Java Developer (Remote) - Urgent Hiring" = "Java
+  Developer" (when the company is missing, the city is compared too, so
+  two unnamed companies' "Java Developer" jobs in different cities stay
+  separate); or
+- the apply link is the same once tracking bits like `?utm_source=...` or
+  `&refId=...` are removed — this catches a repost whose title was edited.
+
+If an older file already has duplicates, the next run merges them into one
+row, keeping any Applied?/Not Interested? mark either copy had and the
+earliest Date Added.
+
+**Your file is protected.** Before each save, the previous
+`Job_Matches.xlsx` is copied to `output/backups/` (the last 5 are kept), and
+the new file is written in one step so a crash can't leave it half-written.
+If a portal fails or is switched off for a run, its sheet stays as it was.
+If the file is open in Excel when a run finishes, the tool waits and retries;
+if it's still open, the results go to `Job_Matches.pending-<time>.xlsx` and
+are merged in automatically next run. If the file is ever unreadable, it's
+moved to `output/backups/` rather than deleted, and a new one is started.
 
 **How long do jobs stay in the file?** A job you haven't marked Applied gets
-dropped automatically once its Date Added is more than `MAX_TRACKED_AGE_DAYS`
-(default 30) days old, just to stop the file growing forever with postings
-you've effectively passed on. Anything marked `Applied? = Y` is never
+dropped automatically once no run has found it for more than
+`MAX_TRACKED_AGE_DAYS` (default 30) days (by Last Seen), just to stop the
+file growing forever with postings that have expired or you've passed on. Anything marked `Applied? = Y` is never
 dropped, regardless of age.
 
 ### How far back it looks
@@ -293,7 +319,9 @@ dropped, regardless of age.
   it roughly daily and only want what's newly posted since last time. Jobs
   whose posted date we couldn't detect are kept either way (lots of sources
   don't reliably report one, and we'd rather keep an undated job than
-  silently drop it).
+  silently drop it). If you skip a few days, the window stretches to cover
+  every day since your last run (up to the first-run window), so jobs posted
+  while you weren't running it aren't missed.
 
 Both are editable in `config.py` if you want a different window.
 
@@ -368,6 +396,16 @@ title variant — a handful of roles covering your actual domain keywords
 (e.g. `Angular Developer, Frontend Developer, UI Developer`) works at least
 as well as eighteen near-duplicate phrasings, and keeps `search_profile.txt`
 easier to read.
+
+## Running the tests
+
+The tests use made-up jobs and a temporary folder — they never touch your
+`output/` file or the internet:
+
+```
+pip install pytest
+python -m pytest
+```
 
 ## Troubleshooting
 

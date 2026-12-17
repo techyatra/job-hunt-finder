@@ -11,6 +11,7 @@ from typing import Callable, Optional
 from zoneinfo import ZoneInfo
 
 import config
+from dedup import fingerprint, identity_keys, location_terms, unique_by_identity
 from profile import Profile
 
 IST = ZoneInfo(config.IST_TIMEZONE)
@@ -72,23 +73,58 @@ def contains_any(text: str, keywords: list[str]) -> bool:
     return any(k.lower() in text_lower for k in keywords if k)
 
 
-def dedup_key(company: str, title: str) -> str:
-    return re.sub(r"\s+", "", f"{company}{title}".lower().strip())
+def contains_any_word(text: str, keywords: list[str]) -> bool:
+    """Like contains_any, but each keyword must appear as a whole word/phrase
+    — so the alias "NCR" matches "Delhi NCR" but not "increase"."""
+    for k in keywords:
+        k = (k or "").strip()
+        if k and re.search(r"(?<![a-z0-9])" + re.escape(k.lower()) + r"(?![a-z0-9])", text.lower()):
+            return True
+    return False
+
+
+def dedup_key(company: str, title: str, location: str = "") -> str:
+    """Name-based identity of a job — see dedup.fingerprint. Kept for
+    callers that only have company + title."""
+    return fingerprint(company, title, location)
+
+
+def job_identity_keys(job: "JobRecord") -> list[str]:
+    return identity_keys(job.company, job.title, job.location, job.apply_link)
 
 
 def dedupe_jobs(jobs: list[JobRecord]) -> list[JobRecord]:
-    """Drop jobs whose (company, title) we've already seen in this list — some
-    sources return the same posting more than once (e.g. once per search
-    location/term), with no dedup of their own."""
-    seen: set[str] = set()
-    unique: list[JobRecord] = []
-    for job in jobs:
-        key = dedup_key(job.company, job.title)
-        if key in seen:
-            continue
-        seen.add(key)
-        unique.append(job)
-    return unique
+    """Drop jobs we've already seen in this list — same company + title
+    (after normalizing punctuation, "Pvt Ltd", "Sr." etc.) or the same apply
+    link (after stripping tracking parameters). Some sources return the same
+    posting more than once (once per search location/term), and the same job
+    often shows up on several portals."""
+    return unique_by_identity(jobs, job_identity_keys)
+
+
+def format_salary(min_amount, max_amount, currency: str = "", suffix: str = "") -> str:
+    """'12000-40000 INR' from raw min/max values. Missing values arrive as
+    None, '', 0 or float NaN (pandas) — none of those may leak into the
+    sheet as text like 'nan-nan' or '12000.0-40000.0'."""
+
+    def clean(value) -> str:
+        if value is None:
+            return ""
+        if isinstance(value, float):
+            if value != value or value <= 0:  # NaN or non-positive
+                return ""
+            return str(int(value)) if value.is_integer() else f"{value:g}"
+        text_value = str(value).strip()
+        if text_value.lower() in ("", "nan", "none", "0"):
+            return ""
+        return text_value
+
+    low, high = clean(min_amount), clean(max_amount)
+    if not low and not high:
+        return ""
+    amount = f"{low}-{high}" if low and high and low != high else (low or high)
+    unit = " ".join(p for p in (safe_str(currency), suffix) if p and p.lower() != "nan")
+    return f"{amount} {unit}".strip()
 
 
 def clean_location(location: str) -> str:
@@ -108,14 +144,30 @@ def clean_location(location: str) -> str:
     return ", ".join(deduped)
 
 
+def _parse_iso_datetime(text: str) -> Optional[datetime]:
+    """'2026-12-17T10:30:00Z' / '2026-12-17T10:30:00+05:30' -> aware datetime."""
+    if not re.match(r"^\d{4}-\d{2}-\d{2}t", text):
+        return None
+    try:
+        dt = datetime.fromisoformat(text.upper().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt.replace(tzinfo=IST) if dt.tzinfo is None else dt.astimezone(IST)
+
+
 def parse_relative_posted(text: str) -> Optional[datetime]:
     if not text:
         return None
     t = text.strip().lower()
     now = now_ist()
 
-    if "just now" in t or "today" in t or "few hours" in t:
+    if "just now" in t or "today" in t or "few hours" in t or "just posted" in t:
         return now
+    if "yesterday" in t:
+        return now - timedelta(days=1)
+    iso = _parse_iso_datetime(t)
+    if iso is not None:
+        return iso
     if "minute" in t:
         m = re.search(r"(\d+)", t)
         return now - timedelta(minutes=int(m.group(1))) if m else now
@@ -169,7 +221,9 @@ _WORD_PATTERN = re.compile(r"[a-zA-Z][a-zA-Z0-9+.#]*")
 
 
 def _words(text: str) -> set[str]:
-    return {w.lower() for w in _WORD_PATTERN.findall(text)}
+    # strip trailing dots so "Sr." counts as "sr" and "Developer." as "developer"
+    # (a leading/inner dot, as in ".NET" or "node.js", is kept)
+    return {w.lower().rstrip(".") for w in _WORD_PATTERN.findall(text)}
 
 
 def _role_core_words(role: str) -> set[str]:
@@ -239,7 +293,10 @@ def location_matches(job: JobRecord, profile: Profile) -> bool:
     if not profile.locations:
         return True
     text = f"{job.location} {job.description}"
-    if contains_any(text, profile.locations):
+    # "Gurugram" in the profile should also match a listing that says
+    # "Gurgaon", "Bengaluru" should match "Bangalore", and so on.
+    wanted = [term for loc in profile.locations for term in location_terms(loc)]
+    if contains_any_word(text, wanted):
         return True
     if profile.wants_remote and contains_any(text, ["remote", "work from home", "wfh"]):
         return True
