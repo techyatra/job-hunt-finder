@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from urllib.parse import quote_plus, urlencode
 
-from job_utils import JobRecord, build_search_combos, parse_relative_posted, retry, safe_str
+from job_utils import JobRecord, build_search_combos, format_salary, parse_relative_posted, retry, safe_str
 from profile import Profile
 from scrapers.base import _request_headers, card_to_job, debug_response, new_session, polite_delay
 
@@ -22,7 +22,7 @@ def _parse_foundit_api_item(item: dict) -> JobRecord | None:
 
     min_sal = (item.get("minimumSalary") or {}).get("absoluteValue")
     max_sal = (item.get("maximumSalary") or {}).get("absoluteValue")
-    salary = f"{min_sal}-{max_sal} INR" if min_sal or max_sal else ""
+    salary = format_salary(min_sal, max_sal, "INR")
 
     description = safe_str(item.get("skills") or item.get("companyProfile") or item.get("title"))
     posted = parse_relative_posted(safe_str(item.get("updatedAt") or item.get("createdAt")))

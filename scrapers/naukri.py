@@ -16,7 +16,7 @@ from math import ceil
 from urllib.parse import urljoin
 
 import config
-from job_utils import IST, JobRecord, build_short_search_combos, parse_relative_posted, retry, safe_str
+from job_utils import IST, JobRecord, build_short_search_combos, format_salary, parse_relative_posted, retry, safe_str
 from profile import Profile
 from scrapers.base import (
     USER_AGENTS,
@@ -103,13 +103,11 @@ def _parse_naukri_list_item(item: dict) -> JobRecord | None:
     if isinstance(salary_detail, dict) and not salary_detail.get("hideSalary"):
         min_sal = salary_detail.get("minimumSalary")
         max_sal = salary_detail.get("maximumSalary")
-        if min_sal or max_sal:
-            salary = f"{min_sal or 0}-{max_sal or 0} {safe_str(salary_detail.get('currency'))}".strip()
+        salary = format_salary(min_sal, max_sal, safe_str(salary_detail.get("currency")))
     else:
         min_sal = item.get("minSal")
         max_sal = item.get("maxSal")
-        if min_sal or max_sal:
-            salary = f"{min_sal or 0}-{max_sal or 0} LPA"
+        salary = format_salary(min_sal, max_sal, suffix="LPA")
 
     description = safe_str(
         item.get("jobDescription") or item.get("jobDesc") or item.get("tupleDesc")

@@ -8,7 +8,7 @@ from typing import Optional
 import pandas as pd
 
 import config
-from job_utils import JobRecord, clean_location, safe_str
+from job_utils import JobRecord, clean_location, format_salary, safe_str
 from profile import Profile
 
 
@@ -22,11 +22,9 @@ def _row_to_job(row) -> Optional[JobRecord]:
         parts = [safe_str(row.get("city")), safe_str(row.get("state")), safe_str(row.get("country"))]
         location = ", ".join(p for p in parts if p)
 
-    salary = ""
-    min_amt, max_amt = row.get("min_amount"), row.get("max_amount")
-    currency = safe_str(row.get("currency"))
-    if min_amt or max_amt:
-        salary = f"{min_amt or ''}-{max_amt or ''} {currency}".strip()
+    # jobspy gives NaN (not None) for a missing salary — format_salary keeps
+    # that from showing up in the sheet as "nan-nan".
+    salary = format_salary(row.get("min_amount"), row.get("max_amount"), safe_str(row.get("currency")))
 
     posted_dt = None
     posted = row.get("date_posted")
@@ -64,11 +62,16 @@ def scrape_jobspy(profile: Profile) -> dict[str, list[JobRecord]]:
 
     results: dict[str, list[JobRecord]] = {}
     search_term = profile.roles[0]
-    locations = [loc for loc in profile.locations if loc.strip().lower() not in ("remote", "work from home", "wfh")]
+    # "Hybrid" is a work mode, not a place — searching LinkedIn for jobs
+    # "in Hybrid" wastes a request (and a rate-limit slot) on nonsense results.
+    locations = [
+        loc for loc in profile.locations
+        if loc.strip().lower() not in ("remote", "work from home", "wfh", "hybrid", "onsite", "on-site")
+    ]
     if not locations:
         if profile.locations:
             print(
-                "[jobspy] every location in your profile is 'Remote' — jobspy needs a real "
+                "[jobspy] every location in your profile is 'Remote'/'Hybrid' — jobspy needs a real "
                 "city/country for LinkedIn/Indeed/Glassdoor/Google, so it's skipped here. "
                 "Remote roles are still covered by Remotive/The Muse."
             )

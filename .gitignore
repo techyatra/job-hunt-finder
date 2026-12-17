@@ -4,6 +4,7 @@ input/search_profile.txt
 
 # Generated output
 output/*.xlsx
+output/backups/
 logs/*.txt
 
 __pycache__/

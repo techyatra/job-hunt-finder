@@ -41,10 +41,21 @@ SUBSEQUENT_RUN_LOOKBACK_HOURS = 24
 # re-find what's already in your Excel file.
 MIN_HOURS_BETWEEN_RUNS = 20
 
-# Un-applied rows older than this (by Date Added) are dropped on the next run,
-# so the tracker doesn't grow forever with postings you decided to skip.
-# Applied rows (Applied? = Y) are never dropped.
+# Un-applied rows not found by any run for this many days (by Last Seen, or
+# Date Added for rows from older versions of the file) are dropped on the
+# next run, so the tracker doesn't grow forever with postings that have
+# expired or you decided to skip. Applied rows (Applied? = Y) are never dropped.
 MAX_TRACKED_AGE_DAYS = 30
+
+# Before each save, the previous Job_Matches.xlsx is copied to
+# output/backups/. This many of those copies are kept.
+BACKUPS_TO_KEEP = 5
+
+# If Job_Matches.xlsx is open in Excel when a run finishes, wait and retry
+# this many times before saving the results to a separate
+# Job_Matches.pending-<time>.xlsx file (merged back in on the next run).
+FILE_LOCK_RETRIES = 3
+FILE_LOCK_RETRY_SECONDS = 10
 
 # How many years above the candidate's own experience a job can require before
 # it's filtered out (keeps obviously-senior roles out, but isn't too strict).
@@ -152,6 +163,7 @@ SHEET_COLUMNS = [
     "Salary (if shown)",
     "Posted Date",
     "Date Added",
+    "Last Seen",
     "Apply Link",
     "Skills Matched",
     "Match %",
@@ -186,4 +198,4 @@ SPAM_SIGNAL_PHRASES = [
 ]
 
 # Run_Summary is an append-only log (one block of rows per run), not overwritten.
-SUMMARY_COLUMNS = ["Run Date/Time", "Source", "Jobs Found (raw)", "New Jobs Added", "Total In Sheet"]
+SUMMARY_COLUMNS = ["Run Date/Time", "Source", "Jobs Found (raw)", "New Jobs Added", "Total In Sheet", "Status"]

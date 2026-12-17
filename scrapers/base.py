@@ -81,8 +81,44 @@ def fetch_html(
     client = session or requests
     response = client.get(url, headers=headers, timeout=timeout)
     debug_response(label, response)
+    # A portal that says "too many requests" (429) or "busy" (503) usually
+    # tells us how long to wait. Wait that long (capped) and try once more,
+    # instead of hammering it again 5 seconds later and getting blocked
+    # for the rest of the run.
+    if response.status_code in RATE_LIMIT_STATUSES:
+        wait = retry_after_seconds(response)
+        print(f"[{label}] rate-limited (HTTP {response.status_code}) — waiting {wait:.0f}s before one retry")
+        time.sleep(wait)
+        response = client.get(url, headers=headers, timeout=timeout)
+        debug_response(label, response)
     response.raise_for_status()
     return response.text
+
+
+RATE_LIMIT_STATUSES = (429, 503)
+MAX_RATE_LIMIT_WAIT_SECONDS = 60
+DEFAULT_RATE_LIMIT_WAIT_SECONDS = 20
+
+
+def retry_after_seconds(response) -> float:
+    """Seconds to wait from a Retry-After header (seconds, or an HTTP date),
+    falling back to a default and never more than the cap."""
+    raw = (getattr(response, "headers", None) or {}).get("Retry-After", "")
+    wait: float = DEFAULT_RATE_LIMIT_WAIT_SECONDS
+    if raw:
+        raw = str(raw).strip()
+        if raw.isdigit():
+            wait = float(raw)
+        else:
+            try:
+                from email.utils import parsedate_to_datetime
+                from datetime import datetime, timezone
+
+                when = parsedate_to_datetime(raw)
+                wait = max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+            except (TypeError, ValueError):
+                pass
+    return min(max(wait, 1.0), MAX_RATE_LIMIT_WAIT_SECONDS)
 
 
 def soup_from_html(html: str) -> BeautifulSoup:
